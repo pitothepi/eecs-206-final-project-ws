@@ -4,6 +4,8 @@ cameras:
     camera_type: gscam # name of pkg 
     param_path: so101_gs_cam.yaml # path to camera specific config file
     namespace: follower # ns (info of cam location)
+    # Intrinsics calibrated at 1920x1080 (YUYV, see so101_gs_cam.yaml).
+    camera_info_url: "package://so101_bringup/config/cameras/calibrations/cam_wrist.yaml"
 
   - name: cam_overhead
     camera_type: gscam
