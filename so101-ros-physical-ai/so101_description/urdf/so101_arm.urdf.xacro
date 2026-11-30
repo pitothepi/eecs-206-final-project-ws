@@ -14,8 +14,8 @@
   <xacro:arg name="enable_wrist_cam" default="false"/>
   <xacro:arg name="cam_static_xyz" default="0.2 0.0 0.60"/>
   <xacro:arg name="cam_static_rpy" default="0.0 1.5708 0.0"/>
-  <xacro:arg name="cam_wrist_xyz" default="0.0 0.0 -0.02"/>
-  <xacro:arg name="cam_wrist_rpy" default="-1.5708 0.0 -1.5708"/>
+  <xacro:arg name="cam_wrist_xyz" default="0.0202 0.0388 -0.0234"/>
+  <xacro:arg name="cam_wrist_rpy" default="-1.5708 1.0472 -1.5708"/>
 
   <!-- Convert args to properties for use in ${} expressions -->
   <xacro:property name="use_ros2_control" value="$(arg use_ros2_control)"/>
