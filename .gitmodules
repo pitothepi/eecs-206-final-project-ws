@@ -2,3 +2,6 @@
 	path = so101-ros-physical-ai/feetech_ros2_driver
 	url = https://github.com/legalaspro/feetech_ros2_driver.git
 	branch = feat/joint-config-and-calibration
+[submodule "vision"]
+	path = vision
+	url = git@github.com:gloli3/autonomous_mobile_manipulation.git
