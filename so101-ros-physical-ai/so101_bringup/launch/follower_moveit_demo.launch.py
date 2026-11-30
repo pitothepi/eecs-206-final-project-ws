@@ -32,6 +32,9 @@ def _launch_setup(context):
             "hardware_type": hardware_type,
             "joint_config_file": joint_config_file,
             "use_rviz": "false",  # MoveIt RViz is launched separately below
+            # Add wrist_camera_link / wrist_camera_optical_frame to the URDF when
+            # the cameras run, otherwise the image frame_id has no TF.
+            "enable_wrist_cam": use_cameras,
         }.items(),
     )
 
