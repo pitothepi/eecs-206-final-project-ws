@@ -1,0 +1,9 @@
+# Only the wrist camera (so101_cameras.yaml also starts an overhead camera
+# that the mobile robot does not have).
+cameras:
+  - name: cam_wrist
+    camera_type: gscam
+    param_path: so101_gs_cam.yaml       # resolved inside so101_bringup/config/cameras
+    namespace: follower
+    # Intrinsics are calibrated at 1920x1080. Recalibrate if you change resolution.
+    camera_info_url: "package://so101_bringup/config/cameras/calibrations/cam_wrist.yaml"
