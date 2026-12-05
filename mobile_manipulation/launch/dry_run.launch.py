@@ -1,4 +1,4 @@
-"""Full mission dry run with NO real hardware: Gazebo TurtleBot3 + mock arm + fake block.
+"""Full pipeline dry run with NO real hardware: Gazebo TurtleBot3 + mock arm + fake block.
 
 Terminal 1 (simulated TurtleBot3 Burger in the standard world):
     export TURTLEBOT3_MODEL=burger
@@ -6,12 +6,12 @@ Terminal 1 (simulated TurtleBot3 Burger in the standard world):
 Terminal 2:
     ros2 launch mobile_manipulation dry_run.launch.py            # mode:=nav_only also works
 Terminal 3:
-    ros2 service call /start_mission std_srvs/srv/Trigger
+    ros2 service call /state_machine/start std_srvs/srv/Trigger
 
-The robot spawns at (-2.0, -0.5) in turtlebot3_world; mission_node publishes
-that as the AMCL initial pose. The fake block and drop-off spot below sit in
-free space of that world (between the pillars); move them with launch args.
-The mock arm "executes" joint commands instantly, so arm states pass quickly.
+The robot spawns at (-2.0, -0.5) in turtlebot3_world; that is passed to AMCL as
+its initial pose. The fake block and drop-off spot sit in free space of that
+world (between the pillars); move them with launch args. The mock arm
+"executes" trajectories instantly, so arm states pass quickly.
 """
 
 import os
@@ -21,53 +21,35 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
-from launch_ros.actions import Node
 
 
 def generate_launch_description():
     pkg = get_package_share_directory("mobile_manipulation")
     lc = LaunchConfiguration
+    back = ["abs(float('", lc("mount_yaw"), "')) > 1.0"]
 
     robot = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg, "launch", "robot_bringup.launch.py")),
         launch_arguments={
             "hardware_type": "mock",
             "use_camera": "false",
-            "run_motion_node": "false",
             "mount_x": lc("mount_x"),
             "mount_yaw": lc("mount_yaw"),
         }.items(),
     )
 
-    fake_block = Node(
-        package="mobile_manipulation",
-        executable="fake_block_publisher",
-        name="fake_block_publisher",
-        parameters=[{
-            "use_sim_time": True,
-            "parent_frame": "map",
-            "x": lc("block_x"),
-            "y": lc("block_y"),
-            "z": 0.0125,
-        }],
-    )
-
-    mission = IncludeLaunchDescription(
+    pipeline = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg, "launch", "mission.launch.py")),
         launch_arguments={
             "map": lc("map"),
             "mode": lc("mode"),
             "use_sim_time": "true",
             "use_vision": "false",
-            "set_initial_pose": "true",
             "initial_pose": "[-2.0, -0.5, 0.0]",
-            "drop_pose": PythonExpression(
-                ["'[", lc("drop_x"), ", ", lc("drop_y"), ", 0.0]'"]),
-            "p_des": PythonExpression(
-                ["'[-0.30, 0.0]' if abs(float('", lc("mount_yaw"),
-                 "')) > 1.0 else '[0.30, 0.0]'"]),
-            "allow_reverse": PythonExpression(
-                ["'true' if abs(float('", lc("mount_yaw"), "')) > 1.0 else 'false'"]),
+            "fake_block_xy": PythonExpression(["'[", lc("block_x"), ", ", lc("block_y"), "]'"]),
+            "drop_pose": PythonExpression(["'[", lc("drop_x"), ", ", lc("drop_y"), ", 0.0]'"]),
+            "arm_on_back": PythonExpression(["'true' if "] + back + [" else 'false'"]),
+            "allow_reverse": PythonExpression(["'true' if "] + back + [" else 'false'"]),
         }.items(),
     )
 
@@ -85,6 +67,5 @@ def generate_launch_description():
         DeclareLaunchArgument("mount_yaw", default_value="0.0",
                               description="3.14159 to simulate a back-mounted arm"),
         robot,
-        fake_block,
-        mission,
+        pipeline,
     ])

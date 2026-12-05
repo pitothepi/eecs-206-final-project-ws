@@ -5,7 +5,7 @@
 
 Bags go to ~/bags/<name> (default: trial_<date>_<time>). Images are recorded
 compressed only, to keep bags small. Stop with Ctrl-C. Replay later with
-`ros2 bag play ~/bags/<name>` and the mission RViz view for videos.
+`ros2 bag play ~/bags/<name>` and rviz/mission.rviz for videos.
 """
 
 import os
@@ -18,7 +18,7 @@ from launch.substitutions import LaunchConfiguration
 TOPICS = [
     "/tf", "/tf_static",
     "/scan", "/odom", "/amcl_pose", "/plan", "/cmd_vel", "/map",
-    "/mission_state", "/mission_markers",
+    "/state_machine/state", "/state_machine/markers",
     "/follower/joint_states",
     "/follower/image_raw/compressed",
     # /block_detector/debug_image is raw 1080p (block_pose_node publishes it

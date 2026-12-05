@@ -152,3 +152,103 @@ def robust_center(points, max_spread):
     if spread > max_spread:
         return None, spread
     return center, spread
+
+
+# ---------------------------------------------------------------------------
+# Helpers for the MoveIt pipeline nodes (vision_pose_node, standoff_calculator,
+# so101_arm_planner, state_machine).
+# ---------------------------------------------------------------------------
+
+def backproject(u, v, depth, fx, fy, cx, cy):
+    """Pixel (u, v) at depth Z (m, along the optical axis) -> camera-frame XYZ.
+
+    Pinhole model in the ROS optical frame (x right, y down, z forward):
+        X = (u - cx) * Z / fx,   Y = (v - cy) * Z / fy
+    """
+    if depth <= 0.0:
+        raise ValueError("depth must be positive")
+    return ((u - cx) * depth / fx, (v - cy) * depth / fy, float(depth))
+
+
+def depth_from_plane(u, v, fx, fy, cx, cy, cam_rotation, cam_origin, plane_z):
+    """Depth Z at which pixel (u, v)'s ray meets the plane z = plane_z.
+
+    For a plain RGB camera there is no depth sensor, but the block is always on
+    the floor, so the ray through the pixel is intersected with the plane of
+    the block's center. ``cam_rotation`` (3x3) and ``cam_origin`` (3,) give the
+    camera optical frame's pose in the frame where the plane is z = plane_z.
+    Returns None if the ray is parallel to the plane or points away from it.
+    """
+    ray_cam = np.array([(u - cx) / fx, (v - cy) / fy, 1.0])  # Z = 1 along the ray
+    ray = np.asarray(cam_rotation, dtype=float) @ ray_cam
+    if abs(ray[2]) < 1e-9:
+        return None
+    t = (plane_z - float(cam_origin[2])) / ray[2]
+    return t if t > 0.0 else None  # t equals the optical-axis depth Z
+
+
+def standoff_along_line(obj_xy, robot_xy, d_standoff):
+    """Goal d_standoff back from the object on the robot->object line, facing it.
+
+        theta = atan2(y_obj - y_robot, x_obj - x_robot)
+        x_goal = x_obj - d * cos(theta),  y_goal = y_obj - d * sin(theta)
+
+    Equivalent to solve_standoff(obj, robot, (d, 0)); a negative d gives the
+    pose for an arm on the back (robot faces away from the object).
+    """
+    return solve_standoff(obj_xy, robot_xy, (float(d_standoff), 0.0))
+
+
+def wrist_z_targets(z_object, gripper_length, pre_grasp_clearance, grasp_clearance,
+                    z_floor=None, min_floor_clearance=0.0):
+    """(z_pregrasp, z_grasp) for the IK link, optionally clamped above the floor.
+
+        z_pregrasp = z_object + gripper_length + pre_grasp_clearance
+        z_grasp    = z_object + gripper_length + grasp_clearance
+
+    With the SO-101 IK tip ``gripper_frame_link`` (already at the fingertips)
+    gripper_length must be 0, otherwise the length is counted twice.
+    """
+    z_grasp = z_object + gripper_length + grasp_clearance
+    if z_floor is not None:
+        z_grasp = max(z_grasp, z_floor + gripper_length + min_floor_clearance)
+    z_pre = max(z_object + gripper_length + pre_grasp_clearance, z_grasp)
+    return z_pre, z_grasp
+
+
+# ---------------------------------------------------------------------------
+# Search behavior (state_machine)
+# ---------------------------------------------------------------------------
+
+def turn_command(yaw_error, kp, max_w, min_w, tolerance):
+    """Rotate-in-place P controller (the lab 8 turtlebot_control pattern).
+
+    Returns (angular_z, done). The error is wrapped to (-pi, pi]; the command
+    is clipped to +-max_w, and raised to min_w so the TB3 doesn't stall on
+    static friction close to the target.
+    """
+    err = wrap_angle(yaw_error)
+    if abs(err) <= tolerance:
+        return 0.0, True
+    w = max(-max_w, min(max_w, kp * err))
+    if abs(w) < min_w:
+        w = math.copysign(min_w, err)
+    return w, False
+
+
+def search_plan(base_turns, use_arm, use_base):
+    """Order of search views after the first straight-ahead look fails.
+
+    Each entry is a list of actions done before looking again:
+      "scan_left" / "scan_right" / "scan_pose"  arm views (wrist camera)
+      "turn"                                   rotate the base in place
+    Pattern: left, right, then turn and look center/left/right, repeated.
+    """
+    sweep = [["scan_left"], ["scan_right"]] if use_arm else []
+    plan = list(sweep)
+    if use_base:
+        center = ["scan_pose"] if use_arm else []
+        for _ in range(int(base_turns)):
+            plan.append(center + ["turn"])
+            plan.extend(sweep)
+    return plan

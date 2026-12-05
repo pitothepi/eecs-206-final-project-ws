@@ -5,10 +5,10 @@ Stands in for block_perception's block_pose_node. Unlike
 time, so BlockLocator sees it as a fresh detection.
 
     ros2 run mobile_manipulation fake_block_publisher --ros-args \
-        -p parent_frame:=map -p x:=1.5 -p y:=0.3 -p z:=0.0125
+        -p parent_frame:=map -p x:=1.5 -p y:=0.3 -p z:=0.0325
 
 For an arm_only bench test use parent_frame:=follower/base_link and a point
-in front of the arm, e.g. x:=0.2 y:=0.0 z:=0.0125.
+in front of the arm, e.g. x:=0.2 y:=0.0 z:=0.0325.
 """
 
 import rclpy
@@ -24,7 +24,7 @@ class FakeBlockPublisher(Node):
         self.declare_parameter("child_frame", "block")
         self.declare_parameter("x", 1.0)
         self.declare_parameter("y", 0.0)
-        self.declare_parameter("z", 0.0125)  # half of a 25 mm block
+        self.declare_parameter("z", 0.0325)  # center of a 6.5 cm ball
         self.declare_parameter("rate_hz", 5.0)
         self._br = TransformBroadcaster(self)
         self.create_timer(1.0 / float(self.get_parameter("rate_hz").value), self._tick)

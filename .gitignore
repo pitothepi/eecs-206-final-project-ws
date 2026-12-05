@@ -1,0 +1,9 @@
+# Python / test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# colcon build output (if built inside this folder)
+build/
+install/
+log/

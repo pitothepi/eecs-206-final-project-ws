@@ -94,7 +94,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /mission_markers
+        Value: /state_machine/markers
     - Class: rviz_default_plugins/Image
       Enabled: true
       Name: Block Detector

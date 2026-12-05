@@ -5,14 +5,17 @@ Start the TB3 base separately first, as in the course labs:
 Then:
     ros2 launch mobile_manipulation robot_bringup.launch.py mount_x:=0.12 mount_z:=0.0 mount_yaw:=0.0
 
-Starts:
-  - SO-101 follower (ros2_control + robot_state_publisher) with frame_prefix
-    "follower/" so its base_link does not clash with the TB3 base_link, and the
-    6-joint forward_controller that cartesian_motion_node drives.
-  - Wrist camera only (gscam). Its image is consumed on the laptop through the
-    compressed transport; raw 1080p is far too big for Wi-Fi.
+This is the team's existing arm bringup (so101_bringup/follower_split.launch.py,
+the same one follower_moveit_demo uses: arm_trajectory_controller +
+gripper_controller), with what the mobile robot adds:
+  - frame_prefix "follower/" so the arm's base_link doesn't clash with the
+    TB3 base_link (MoveIt's model stays unprefixed; see so101_arm_planner ik_frame).
   - Static TF base_link -> follower/base_link (the measured arm mount).
-  - Optionally cartesian_motion_node, if robokin/Placo runs well on the Pi.
+  - Wrist camera only (gscam). Its images carry frame_id
+    "wrist_camera_optical_frame", so an identity TF links that name to the
+    prefixed URDF frame follower/wrist_camera_optical_frame.
+  - Optional LiDAR filter if the arm/platform shows up in /scan.
+move_group runs on the laptop (mission.launch.py).
 """
 
 import os
@@ -26,20 +29,30 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
+def _static_tf(name, parent, child, xyz=("0", "0", "0"), yaw="0", condition=None):
+    return Node(
+        package="tf2_ros", executable="static_transform_publisher", name=name,
+        arguments=["--x", xyz[0], "--y", xyz[1], "--z", xyz[2],
+                   "--roll", "0", "--pitch", "0", "--yaw", yaw,
+                   "--frame-id", parent, "--child-frame-id", child],
+        condition=condition,
+    )
+
+
 def generate_launch_description():
     bringup = get_package_share_directory("so101_bringup")
     pkg = get_package_share_directory("mobile_manipulation")
     lc = LaunchConfiguration
 
     follower = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(os.path.join(bringup, "launch", "follower.launch.py")),
+        PythonLaunchDescriptionSource(os.path.join(bringup, "launch", "follower_split.launch.py")),
         launch_arguments={
             "namespace": "follower",
             "frame_prefix": "follower/",
             "hardware_type": lc("hardware_type"),
             "usb_port": lc("usb_port"),
             "joint_config_file": lc("joint_config_file"),
-            "arm_controller": "forward_controller",
+            "arm_controller": "arm_trajectory_controller",
             "enable_wrist_cam": "true",
             "use_rviz": "false",
         }.items(),
@@ -53,28 +66,13 @@ def generate_launch_description():
 
     # Arm mount: TB3 base_link -> SO-101 base. Measure with a tape measure.
     # mount_yaw = 0 for a front-mounted arm, 3.14159 for a back-mounted arm.
-    mount_tf = Node(
-        package="tf2_ros",
-        executable="static_transform_publisher",
-        name="arm_mount_tf",
-        arguments=[
-            "--x", lc("mount_x"), "--y", lc("mount_y"), "--z", lc("mount_z"),
-            "--roll", "0", "--pitch", "0", "--yaw", lc("mount_yaw"),
-            "--frame-id", "base_link", "--child-frame-id", "follower/base_link",
-        ],
-    )
+    mount_tf = _static_tf("arm_mount_tf", "base_link", "follower/base_link",
+                          (lc("mount_x"), lc("mount_y"), lc("mount_z")), lc("mount_yaw"))
+    camera_alias_tf = _static_tf("wrist_camera_frame_alias",
+                                 "follower/wrist_camera_optical_frame",
+                                 "wrist_camera_optical_frame",
+                                 condition=IfCondition(lc("use_camera")))
 
-    motion = Node(
-        package="so101_kinematics",
-        executable="cartesian_motion_node",
-        name="cartesian_motion_node",
-        output="screen",
-        parameters=[{"base_frame": "follower/base_link"}],
-        condition=IfCondition(lc("run_motion_node")),
-    )
-
-    # Optional: hide LiDAR angles blocked by the arm/platform. Publishes
-    # /scan_filtered; then launch the laptop side with scan_topic:=scan_filtered.
     scan_filter = Node(
         package="laser_filters",
         executable="scan_to_scan_filter_chain",
@@ -85,10 +83,6 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
-        DeclareLaunchArgument("use_scan_filter", default_value="false"),
-        DeclareLaunchArgument(
-            "scan_filter_config",
-            default_value=os.path.join(pkg, "config", "laser_filter.yaml")),
         DeclareLaunchArgument("hardware_type", default_value="real"),  # real | mock
         DeclareLaunchArgument("usb_port", default_value="/dev/so101_follower"),
         DeclareLaunchArgument("joint_config_file", default_value=""),
@@ -101,11 +95,13 @@ def generate_launch_description():
         DeclareLaunchArgument("mount_z", default_value="0.0", description="TUNE (m)"),
         DeclareLaunchArgument("mount_yaw", default_value="0.0",
                               description="0 = front mount, 3.14159 = back mount"),
-        DeclareLaunchArgument("run_motion_node", default_value="false",
-                              description="true only if robokin/Placo works on the Pi"),
+        DeclareLaunchArgument("use_scan_filter", default_value="false"),
+        DeclareLaunchArgument(
+            "scan_filter_config",
+            default_value=os.path.join(pkg, "config", "laser_filter.yaml")),
         follower,
         cameras,
         mount_tf,
-        motion,
+        camera_alias_tf,
         scan_filter,
     ])

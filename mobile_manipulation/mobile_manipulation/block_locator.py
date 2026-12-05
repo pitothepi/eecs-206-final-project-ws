@@ -42,9 +42,6 @@ class BlockLocator:
         t = tf.transform.translation
         return np.array([t.x, t.y, t.z]), stamp_ns
 
-    def visible(self, target_frame: str) -> bool:
-        return self._sample(target_frame) is not None
-
     def locate(self, target_frame: str, duration_sec: float = 1.5,
                min_samples: int = 4, max_spread: float = 0.02,
                timeout_sec: float = 4.0) -> Optional[np.ndarray]:
