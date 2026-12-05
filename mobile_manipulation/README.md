@@ -1,69 +1,89 @@
 # mobile_manipulation
 
-The mission supervisor for the TurtleBot3 Burger + SO-101 robot. It finds the green block on the floor, drives to it, picks it up, carries it to a set drop-off spot, and places it.
+The pick-and-deliver pipeline for the TurtleBot3 Burger + SO-101. It finds a yellow, tennis-ball-sized ball (6.5 cm) on the floor, parks next to it with Nav2, picks it up with MoveIt, drives it to a drop-off spot, and places it.
 
-## How it fits together
+It is built on the team's existing arm stack instead of replacing it:
+- **Arm:** `so101_bringup/follower_split.launch.py`, which is what `follower_moveit_demo` uses. It provides `arm_trajectory_controller` (FollowJointTrajectory) and `gripper_controller`.
+- **IK:** MoveIt `move_group` (`so101_moveit_config`), via `/compute_ik`.
+- **Vision:** `block_perception/block_pose_node` with the vision team's yellow config (`block_pose.yaml`, HSV hue 20–35). It publishes the TF `block` (the frame name stayed `block` even though the target is now a ball).
 
-| Machine | What runs there |
+## Nodes
+
+| Node | Does |
 |---|---|
-| Raspberry Pi | `turtlebot3_bringup` and `robot_bringup.launch.py`. That launch file starts the arm's ros2_control with the `follower/` frame prefix, the wrist camera (gscam), the static TF for the arm mount (`base_link → follower/base_link`), and the optional LiDAR filter. |
-| Laptop | `mission.launch.py`. It starts Nav2 with patched burger params, converts the compressed camera stream back to raw, then runs `block_pose_node`, `cartesian_motion_node`, `mission_node` and RViz. |
+| `state_machine` | Async FSM: IDLE → PERCEIVE_OBJECT → COMPUTE_STANDOFF → NAV2_APPROACH → COMPUTE_ARM_IK → EXECUTE_GRASP → NAV2_DELIVER → IDLE. If the block isn't in view, PERCEIVE_OBJECT **searches**: it looks left and right (arm pan), then turns the base about 60° in place and looks again, up to a full circle. Services `/state_machine/start` and `/state_machine/cancel`. Publishes `/state_machine/state` and `/state_machine/markers` (RViz). |
+| `standoff_calculator` | Computes the parking goal `d_standoff` (0.35 m) back from the block on the robot→block line, facing it, and sends it to Nav2 (`NavigateToPose`). The state machine imports its class. Run alone, it offers `~/compute` and `~/approach` for TurtleBot-only tests. |
+| `so101_arm_planner` | IK with `/compute_ik` (group `manipulator`, link `gripper_frame_link`), then moves through FollowJointTrajectory. Services: `~/compute_ik`, `~/move_to_pregrasp`, `~/move_to_grasp`, `~/lift`, `~/place`, `~/scan_pose`, `~/scan_left`, `~/scan_right`, `~/tuck`, `/open_gripper`, `/close_gripper`, `/toggle_gripper`. |
+| `vision_pose_node` | Optional. Takes a pixel centroid `(u, v[, Z])` on `/vision/target_centroid` plus CameraInfo and publishes TF `block`. With no depth, it intersects the pixel ray with the floor. Only needed if a detector publishes pixels instead of the TF. |
+| `fake_block_publisher` | Testing. Publishes a fake `block` TF in `map`. |
 
-`mission_node` is a single node. A MultiThreadedExecutor keeps it running, and the mission itself runs in a separate worker thread, so it waits on events and never blocks inside a callback. It uses:
-- **Nav2** through the `navigate_to_pose` action.
-- **The arm** through `/go_to_pose` and `/go_to_joints` (from `so101_kinematics/cartesian_motion_node`). The gripper is moved with `/go_to_joints` on the `gripper` joint.
-- **Vision** through the TF frame `block`, which `block_pose_node` publishes. The node averages about 1 s of readings to get a stable position.
+Helpers (no ROS nodes): `geometry.py` (standoff and grasp math), `block_locator.py` (stable block position from TF), `nav_client.py`, `nav2_params.py` (patches the Nav2 params).
 
-States are published on `/mission_state` and drawn in RViz on `/mission_markers` (green cube = block, blue arrow = parking goal, text = state):
-```
-LOCALIZE → SCAN → [SEARCH] → PLAN_STANDOFF → TUCK → NAV_APPROACH → SCAN_FINE → PREGRASP → GRASP
-→ CLOSE → LIFT → VERIFY_GRASP → TUCK → NAV_DELIVER → PLACE → RELEASE → TUCK → NAV_HOME → DONE | FAILED
-```
+## Where things run
+
+| Machine | Command |
+|---|---|
+| Raspberry Pi | `turtlebot3_bringup robot.launch.py` and `robot_bringup.launch.py`. The latter runs `follower_split` with the `follower/` TF prefix, the wrist camera, and the arm mount TF. |
+| Laptop | `mission.launch.py`: Nav2 with patched params, a compressed→raw image relay, `block_pose_node`, `move_group`, `so101_arm_planner`, `state_machine` and RViz. |
+
+The `follower/` prefix keeps the arm's `base_link` from clashing with the TurtleBot's `base_link`. MoveIt's model isn't prefixed, so the arm planner works out targets in the TF frame `follower/base_link` and sends them to IK as `base_link` (the `ik_frame` parameter). They are the same frame.
 
 ## Modes (test each half separately)
 
 | `mode` | Needs | Does |
 |---|---|---|
-| `full` | Arm, camera, TurtleBot, Nav2 | The whole mission. |
-| `arm_only` | Arm + camera (or a fake block). No TurtleBot or map. | Scan → pick → place → tuck, all in the arm's own frame. Bench or table test. |
-| `nav_only` | TurtleBot + Nav2. No arm. | Park next to the block → wait → drive to the drop-off spot → return home. The block position comes from `fake_block_xy` (with `use_fake_block:=true`) or from the camera. |
+| `full` | Arm, camera, TurtleBot, Nav2 | Everything. |
+| `arm_only` | Arm + camera. No TurtleBot or map. | Pick in front of the arm → place → tuck. |
+| `nav_only` | TurtleBot + Nav2. No arm. | Park by the block → wait → drive to the drop-off spot. The block comes from `fake_block_xy` or the camera. |
 
 ```bash
-# Arm team, table test, no TurtleBot:
-ros2 launch mobile_manipulation robot_bringup.launch.py use_camera:=true      # Pi or laptop with the arm
-ros2 launch mobile_manipulation mission.launch.py mode:=arm_only use_nav2:=false use_rviz:=false \
-    vision_target_frame:=follower/base_link
-#   (no camera? ros2 run mobile_manipulation fake_block_publisher --ros-args
-#    -p parent_frame:=follower/base_link -p x:=0.2 -p y:=0.0)
+# Arm team, table test (the team's existing bringup, then the pipeline in bench mode):
+ros2 launch so101_bringup follower_moveit_demo.launch.py use_cameras:=true use_rviz:=false
+ros2 launch mobile_manipulation mission.launch.py bench:=true
+ros2 service call /state_machine/start std_srvs/srv/Trigger
 
 # Robot team, no arm:
-ros2 launch mobile_manipulation mission.launch.py mode:=nav_only use_vision:=false run_motion_node:=false \
-    use_fake_block:=true fake_block_xy:="[1.5, 0.3]"
+ros2 launch turtlebot3_bringup robot.launch.py                                  # Pi
+ros2 launch mobile_manipulation mission.launch.py mode:=nav_only use_vision:=false \
+    use_move_group:=false fake_block_xy:="[1.5, 0.3]"                           # laptop
+ros2 service call /state_machine/start std_srvs/srv/Trigger
 ```
 
+To step through the arm by hand (bench), call the planner services in order: `scan_pose`, `compute_ik`, `/open_gripper`, `move_to_pregrasp`, `move_to_grasp`, `/close_gripper`, `lift`.
+
 ## Before every run: localization
-`mission_node` won't drive until AMCL knows where the robot is (`require_localization`). Click **2D Pose Estimate** in RViz on the robot's real position. Or, for repeated trials from a taped start spot, set `set_initial_pose: true` and `initial_pose` in `mission.yaml`.
+The state machine won't start without a robot pose in `map`. Click **2D Pose Estimate** in RViz. For repeated trials from a taped start spot, pass `initial_pose:="[x, y, yaw]"` to `mission.launch.py` instead; AMCL then starts there.
 
 ## Tuning checklist (real robot)
 
 | Value | Where | How to get it |
 |---|---|---|
-| `mount_x/y/z`, `mount_yaw` | `robot_bringup.launch.py` args | Tape-measure from the TB3 `base_link` to the arm's base. Yaw is 0 if the arm is on the front, π if it's on the back. |
+| `mount_x/y/z`, `mount_yaw` | `robot_bringup.launch.py` args | Tape-measure from the TB3 `base_link` to the arm base. Yaw is 0 for a front mount, π for a back mount. |
 | `footprint` | `mission.launch.py` arg | A polygon around the TB3, the caster platform and the tucked arm. |
-| `allow_reverse` | `mission.launch.py` arg | Set `true` if the arm is on the back. |
-| `p_des`, `reach_r_min/max` | `config/mission.yaml` | Run a reach test at floor height. A front-mounted arm gives a positive x, a back-mounted one a negative x. |
-| `scan_joints` | `config/mission.yaml` | Pick a pose where the camera looks **down** at the floor past the end of the arm. |
-| `tuck_joints` | `config/mission.yaml` | The arm must stay below the LiDAR (about 0.17 m). Otherwise use the LiDAR filter (below). |
-| `arm_move_duration_sec` | `config/mission.yaml` | Start slow (5 s), then lower it. |
-| `gripper_closed`, `gripper_empty_threshold` | `config/mission.yaml` | Read the gripper joint after closing, once with the block in the jaw and once without. |
-| `drop_pose`, `initial_pose` | `config/mission.yaml` | Click the spot on the map in RViz and read off the coordinates. |
-| LiDAR filter angles | `config/laser_filter.yaml` | Only needed if the arm or platform shows up in `/scan` in RViz. |
+| `d_standoff`, `arm_on_back` | `config/pipeline.yaml` | The distance from `base_footprint` to where the arm grasps best. Use `arm_on_back: true` and `allow_reverse:=true` for a back mount. |
+| `scan_joints` | `pipeline.yaml` | The wrist camera must look **down** at the floor past the gripper. |
+| `search_pan_offset`, `search_turn_rad` | `pipeline.yaml` | The camera views should overlap a little: pan the arm by hand and watch the debug image. |
+| `turn_min_angular` | `pipeline.yaml` | The lowest `/cmd_vel` turn rate at which the robot still actually turns. |
+| `tuck_joints` | `pipeline.yaml` | The arm must stay below the LiDAR (about 0.17 m). Otherwise use the LiDAR filter. |
+| `object_diameter` | `mission.launch.py` arg | The ball's diameter (default 0.065). It sets the vision floor plane, the grasp height and the place height. |
+| `table_clearance`, `pre_grasp_clearance` | `pipeline.yaml` | `z_obj` is the ball's center. The default −0.01 puts the fingertips just below the widest part. The IK link is at the fingertips (`gripper_length: 0`). |
+| `gripper_open` | `pipeline.yaml` | The jaws must open wider than the ball (default 1.5, the SRDF "open"). |
+| `vision_max_range` | `mission.launch.py` arg | How far away the ball can be detected (default 2.5 m; the vision team's own default is 1.5). Lower it if far-away yellow things cause false detections. |
+| Yellow HSV range | `vision/config/block_pose.yaml` or `vision_params:=` | Look at `/block_detector/debug_image`: only the ball should light up. Raise the upper hue to about 40 if a greenish-yellow ball is only partly detected. |
+| `gripper_closed`, `gripper_empty_threshold` | `pipeline.yaml` | Read the gripper joint after closing, once with the block and once without. |
+| `move_duration_sec` | `pipeline.yaml` | Start slow (5 s). |
+| `drop_pose`, `place_xy` | `pipeline.yaml` | Click the spot on the map in RViz. |
+| LiDAR filter angles | `config/laser_filter.yaml` | Only if the arm or platform shows up in `/scan`. |
+
+### Where this differs from the lab 5 (UR7e) spec
+- The IK link is `gripper_frame_link`, not `wrist_3_link`, and `gripper_length` is 0. The SO-101 tip is already at the fingertips.
+- `table_clearance` defaults to −0.01 (the spec says +0.02 m). The target is a ball, so the jaws should close just below its center (its widest part), not above it. A floor clamp, `min_floor_clearance`, protects the wrist instead.
+- The block TF is dynamic, not static, because the block moves relative to the camera.
 
 ## LiDAR filter (only if needed)
-If the arm or caster platform shows up in the laser scan, Nav2 will treat it as an obstacle stuck to the robot. To filter those angles out:
 ```bash
 ros2 launch mobile_manipulation robot_bringup.launch.py use_scan_filter:=true   # Pi: publishes /scan_filtered
-ros2 launch mobile_manipulation mission.launch.py scan_topic:=scan_filtered     # laptop: AMCL + costmaps use it
+ros2 launch mobile_manipulation mission.launch.py scan_topic:=scan_filtered     # laptop
 ```
 
 ## Recording trials
@@ -76,12 +96,13 @@ ros2 launch mobile_manipulation record.launch.py name:=trial01     # Ctrl-C to s
 export TURTLEBOT3_MODEL=burger
 ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py           # terminal 1
 ros2 launch mobile_manipulation dry_run.launch.py                  # terminal 2 (mode:=nav_only, mount_yaw:=3.14159 also work)
-ros2 service call /start_mission std_srvs/srv/Trigger              # terminal 3
+ros2 service call /state_machine/start std_srvs/srv/Trigger        # terminal 3
 ```
 
 ## Tests
 ```
 colcon test --packages-select mobile_manipulation   # or: python -m pytest test
 ```
-- `test_geometry.py` checks the parking math (front and back mounts), the grasp orientation, the floor clearance limit, and the outlier rejection on detections.
-- `test_nav2_params.py` checks the Nav2 param patching: footprint, tolerances, reversing, and the scan topic.
+- `test_geometry.py` checks the parking math (front and back mounts), the grasp orientation, the floor clearance limit, and the outlier rejection.
+- `test_pipeline_math.py` checks the back-projection, the floor-ray depth, the standoff formula, the wrist heights, the turn controller, and the search order.
+- `test_nav2_params.py` checks the footprint, tolerances, reversing, scan topic, and AMCL initial pose.

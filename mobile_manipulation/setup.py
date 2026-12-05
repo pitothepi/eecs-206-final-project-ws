@@ -24,8 +24,11 @@ setup(
     tests_require=["pytest"],
     entry_points={
         "console_scripts": [
-            "mission_node = mobile_manipulation.mission_node:main",
             "fake_block_publisher = mobile_manipulation.fake_block_publisher:main",
+            "vision_pose_node = mobile_manipulation.vision_pose_node:main",
+            "standoff_calculator = mobile_manipulation.standoff_calculator:main",
+            "so101_arm_planner = mobile_manipulation.so101_arm_planner:main",
+            "state_machine = mobile_manipulation.state_machine:main",
         ],
     },
 )

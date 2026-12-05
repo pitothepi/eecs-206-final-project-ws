@@ -1,0 +1,82 @@
+# Parameters for the pipeline nodes. Values marked TUNE must be measured on the
+# real robot. Launch args (mode, drop_pose, d_standoff, ...) override these.
+#
+# Joint order everywhere: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll]
+
+state_machine:
+  ros__parameters:
+    # full | arm_only (table test, no TurtleBot) | nav_only (TurtleBot, no arm)
+    mode: full
+
+    map_frame: map
+    robot_frame: base_footprint
+    block_frame: block
+    joint_states_topic: /follower/joint_states
+
+    # Park this far from the block, facing it (on the robot->block line).   TUNE
+    # = distance from base_footprint to where the arm grasps best on the floor.
+    d_standoff: 0.35
+    arm_on_back: false                    # true: park facing away (arm on the back)
+
+    drop_pose: [1.0, 0.0, 0.0]            # x, y, yaw in map   TUNE: click it in RViz
+    return_home: true
+    nav_timeout_sec: 120.0
+    arm_step_timeout_sec: 30.0
+    nav_only_dwell_sec: 3.0               # nav_only: "pretend grasp" pause
+
+    # Block detection in map: average this many fresh TF samples.
+    perceive_samples: 5
+    perceive_timeout_sec: 3.0             # per view, then the next search view
+    perceive_max_spread: 0.05
+    block_max_age_sec: 1.0
+
+    # Search when the block isn't in view: look left/right (arm), then turn the
+    # base search_turn_rad in place and look again; 5 x 1.05 rad = full circle.
+    search_base_turns: 5
+    search_turn_rad: 1.05
+    # Rotate-in-place controller (/cmd_vel, yaw from TF odom -> base_footprint).
+    # Slow on purpose: the arm is out in the scan pose. Nav2 does NOT check
+    # collisions for these turns -- start with clear space around the robot.
+    turn_kp: 1.5
+    turn_max_angular: 0.5                 # rad/s (lab 8 MAX_ANGULAR is 2.0)
+    turn_min_angular: 0.15                # TUNE: lowest speed that still turns
+    turn_tolerance: 0.05
+
+    # Grasp check: gripper joint after closing. Empty jaw closes past this.   TUNE
+    verify_grasp: true
+    object_diameter: 0.065                # RViz marker size (mission.launch overrides)
+    gripper_empty_threshold: -0.6
+
+so101_arm_planner:
+  ros__parameters:
+    group_name: manipulator
+    ik_link: gripper_frame_link           # SRDF tip, already at the fingertips
+    ik_frame: base_link                   # MoveIt model frame (never prefixed)
+    arm_base_frame: follower/base_link    # TF name on the TurtleBot; base_link on the bench
+    floor_frame: base_footprint           # "" on the bench -> bench_floor_z
+    bench_floor_z: 0.0
+    block_frame: block
+    joint_states_topic: /follower/joint_states
+
+    # z_pregrasp = z_obj + gripper_length + pre_grasp_clearance
+    # z_grasp    = z_obj + gripper_length + table_clearance  (>= floor + min_floor_clearance)
+    gripper_length: 0.0                   # 0: ik_link is at the fingertips
+    pre_grasp_clearance: 0.10
+    table_clearance: -0.01                # TUNE: z_obj is the ball CENTER; tips 1 cm below
+                                          # the equator so the jaws close on the widest part
+    min_floor_clearance: 0.01
+    grasp_base_rotvec: [0.0, 3.14159, 0.0]  # top-down ("Down" from so101_planned_control_node)
+
+    place_xy: [0.22, 0.0]                 # in arm_base_frame   TUNE
+    place_clearance: 0.01
+    block_height: 0.065                   # ball diameter (mission.launch object_diameter overrides)
+
+    scan_joints: [0.0, -1.0, 0.6, 1.2, 0.0]     # TUNE: camera looks down past the gripper
+    search_pan_offset: 0.6                # rad: scan_left / scan_right pan the scan pose
+    tuck_joints: [0.0, -1.57, 1.57, 0.75, 0.0]  # SRDF "rest"; TUNE: stay below the LiDAR
+
+    gripper_open: 1.5                     # SRDF "open"; TUNE: jaws must clear a 6.5 cm ball
+    gripper_closed: -0.75
+    move_duration_sec: 3.0                # every arm move; raise for first tests
+    ik_timeout_sec: 1.0
+    avoid_collisions: true

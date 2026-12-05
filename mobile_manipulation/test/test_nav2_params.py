@@ -93,3 +93,12 @@ def test_find_and_write(tmp_path):
 def test_find_missing(tmp_path):
     with pytest.raises(FileNotFoundError):
         find_burger_params(str(tmp_path))
+
+
+def test_initial_pose_sets_amcl():
+    from mobile_manipulation.nav2_params import patch_nav2_params
+    params = {"amcl": {"ros__parameters": {"set_initial_pose": False}}}
+    patch_nav2_params(params, "[[0,0]]", 0.05, 0.1, initial_pose=[-2.0, -0.5, 0.3])
+    amcl = params["amcl"]["ros__parameters"]
+    assert amcl["set_initial_pose"] is True
+    assert amcl["initial_pose"] == {"x": -2.0, "y": -0.5, "z": 0.0, "yaw": 0.3}
