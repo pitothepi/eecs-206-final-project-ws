@@ -1,3 +1,42 @@
+=== Full mobile manipulation stack (mobile_manipulation package) ===
+Both machines: same ROS_DOMAIN_ID, export TURTLEBOT3_MODEL=burger, clocks synced (chronyc tracking < 10 ms).
+
+# 1. Raspberry Pi: TB3 base (motors, LiDAR, odom)
+ros2 launch turtlebot3_bringup robot.launch.py
+
+# 2. Raspberry Pi: SO-101 arm + wrist camera + arm mount TF (measure mount_*; yaw 3.14159 if arm is on the back)
+ros2 launch mobile_manipulation robot_bringup.launch.py mount_x:=0.12 mount_y:=0.0 mount_z:=0.0 mount_yaw:=0.0
+
+# 3. Laptop: Nav2 + vision + arm IK service + mission supervisor
+ros2 launch mobile_manipulation mission.launch.py map:=$HOME/maps/lab_map.yaml
+#    (back-mounted arm: add allow_reverse:=true)
+
+# 4. Laptop: in RViz click "2D Pose Estimate" on the robot's real position, then go / stop / watch
+ros2 service call /start_mission std_srvs/srv/Trigger
+ros2 service call /cancel_mission std_srvs/srv/Trigger
+ros2 topic echo /mission_state
+
+# Record a trial (laptop): bag goes to ~/bags/trial01
+ros2 launch mobile_manipulation record.launch.py name:=trial01
+
+# Test halves separately:
+#   arm only (table, no TurtleBot):
+ros2 launch mobile_manipulation mission.launch.py mode:=arm_only use_nav2:=false vision_target_frame:=follower/base_link
+#   robot only (no arm):
+ros2 launch mobile_manipulation mission.launch.py mode:=nav_only use_vision:=false run_motion_node:=false use_fake_block:=true fake_block_xy:="[1.5, 0.3]"
+#   no hardware at all (Gazebo first: ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py):
+ros2 launch mobile_manipulation dry_run.launch.py
+
+# If the arm/platform shows in the LiDAR scan: Pi  -> robot_bringup.launch.py use_scan_filter:=true
+#                                               laptop -> mission.launch.py scan_topic:=scan_filtered
+
+# One-time map (laptop, while driving with teleop):
+ros2 launch turtlebot3_cartographer cartographer.launch.py
+ros2 run turtlebot3_teleop teleop_keyboard
+ros2 run nav2_map_server map_saver_cli -f ~/maps/lab_map
+
+
+=== Older bench-test commands (arm on table, MoveIt + vision) ===
 ros2 launch so101_bringup follower_moveit_demo.launch.py use_cameras:=true use_rviz:=false
 
 ros2 launch so101_moveit_config moveit_rviz.launch.py namespace:=follower variant:=follower
