@@ -1,28 +1,11 @@
 # Hides the LiDAR angles blocked by the arm / caster platform (Burger LDS,
 # angle 0 = straight ahead, counter-clockwise positive, range -pi..pi).
-# Only needed if `ros2 topic echo /scan` (or RViz) shows the robot's own parts.
-# Readings inside [lower_angle, upper_angle] are replaced so Nav2 ignores them.
-#
-# TUNE: front-mounted arm -> keep `front_window`, back-mounted -> keep the two
-# `back_window_*` entries (the back wraps across +/-pi, so it needs two ranges).
-# Delete the entries you don't need.
+
 scan_to_scan_filter_chain:
   ros__parameters:
     filter1:
       name: front_window
       type: laser_filters/LaserScanAngularBoundsFilterInPlace
       params:
-        lower_angle: -0.35
-        upper_angle: 0.35
-    filter2:
-      name: back_window_pos
-      type: laser_filters/LaserScanAngularBoundsFilterInPlace
-      params:
-        lower_angle: 2.80
-        upper_angle: 3.1416
-    filter3:
-      name: back_window_neg
-      type: laser_filters/LaserScanAngularBoundsFilterInPlace
-      params:
-        lower_angle: -3.1416
-        upper_angle: -2.80
+        lower_angle: 2.7489
+        upper_angle: 3.5343
