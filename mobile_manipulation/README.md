@@ -58,9 +58,9 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 
 | Value | Where | How to get it |
 |---|---|---|
-| `mount_x/y/z`, `mount_yaw` | `robot_bringup.launch.py` args | Tape-measure from the TB3 `base_link` to the arm base. Yaw is 0 for a front mount, π for a back mount. |
+| `mount_x/y/z`, `mount_yaw` | `robot_bringup.launch.py` args | Tape-measure from the TB3 `base_link` to the arm base. Yaw is 0 for a front mount, π for a back mount. **Defaults are for the back mount** (`mount_x` −0.12, `mount_yaw` π). |
 | `footprint` | `mission.launch.py` arg | A polygon around the TB3, the caster platform and the tucked arm. |
-| `d_standoff`, `arm_on_back` | `config/pipeline.yaml` | The distance from `base_footprint` to where the arm grasps best. Use `arm_on_back: true` and `allow_reverse:=true` for a back mount. |
+| `d_standoff`, `arm_on_back` | `config/pipeline.yaml` | The distance from `base_footprint` to where the arm grasps best. `arm_on_back: true` and `allow_reverse:=true` are the defaults (back mount); set both false for a front mount. |
 | `scan_joints` | `pipeline.yaml` | The wrist camera must look **down** at the floor past the gripper. |
 | `search_pan_offset`, `search_turn_rad` | `pipeline.yaml` | The camera views should overlap a little: pan the arm by hand and watch the debug image. |
 | `turn_min_angular` | `pipeline.yaml` | The lowest `/cmd_vel` turn rate at which the robot still actually turns. |
@@ -80,11 +80,8 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 - `table_clearance` defaults to −0.01 (the spec says +0.02 m). The target is a ball, so the jaws should close just below its center (its widest part), not above it. A floor clamp, `min_floor_clearance`, protects the wrist instead.
 - The block TF is dynamic, not static, because the block moves relative to the camera.
 
-## LiDAR filter (only if needed)
-```bash
-ros2 launch mobile_manipulation robot_bringup.launch.py use_scan_filter:=true   # Pi: publishes /scan_filtered
-ros2 launch mobile_manipulation mission.launch.py scan_topic:=scan_filtered     # laptop
-```
+## LiDAR filter
+On by default, and run **on the laptop** by `mission.launch.py` (the Pi only runs the stock TB3 stack): `laser_filters` reads `/scan`, hides the window in `config/laser_filter.yaml` (behind the robot, where the arm is), and publishes `/scan_filtered`, which Nav2 uses. Turn it off with `use_scan_filter:=false`.
 
 ## Recording trials
 ```bash
@@ -95,7 +92,7 @@ ros2 launch mobile_manipulation record.launch.py name:=trial01     # Ctrl-C to s
 ```bash
 export TURTLEBOT3_MODEL=burger
 ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py           # terminal 1
-ros2 launch mobile_manipulation dry_run.launch.py                  # terminal 2 (mode:=nav_only, mount_yaw:=3.14159 also work)
+ros2 launch mobile_manipulation dry_run.launch.py                  # terminal 2 (mode:=nav_only, mount_yaw:=0.0 for a front mount also work)
 ros2 service call /state_machine/start std_srvs/srv/Trigger        # terminal 3
 ```
 

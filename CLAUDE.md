@@ -35,7 +35,8 @@ Python packages are not symlink-installed, so rebuild after editing them before 
 ## Gotchas
 - **TF prefix**: the arm's TF tree uses the `follower/` prefix so its `base_link` doesn't collide with the TurtleBot's. MoveIt's model is unprefixed, so the arm planner computes targets in `follower/base_link` and sends them to IK as `base_link` (`ik_frame` param).
 - IK link is `gripper_frame_link` (fingertips), `gripper_length: 0`. The README notes where this differs from the lab 5 UR7e spec.
-- The tucked arm must stay below the LiDAR (~0.17 m), or enable the scan filter (`use_scan_filter:=true` on the Pi, `scan_topic:=scan_filtered` on the laptop).
+- **The arm is mounted on the back.** Defaults reflect this: `mount_x` −0.12 / `mount_yaw` π (`robot_bringup`, `dry_run`), `arm_on_back: true` (`pipeline.yaml`), `allow_reverse` true and a rear-extended `footprint` (`mission.launch.py`).
+- **The Pi runs only the stock TB3 stack plus `robot_bringup`**, so the LiDAR filter (`laser_filters`, `config/laser_filter.yaml`) runs on the laptop in `mission.launch.py`: `/scan` → `/scan_filtered`, used by Nav2. `use_scan_filter:=false` turns it off. `robot_bringup`'s own `use_scan_filter` stays off.
 - Most tunables live in `mobile_manipulation/config/pipeline.yaml` and `mission.launch.py` args; the README has a tuning table.
 
 ## Status

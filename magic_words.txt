@@ -5,12 +5,12 @@ Both machines: same ROS_DOMAIN_ID, export TURTLEBOT3_MODEL=burger, clocks synced
 ros2 launch turtlebot3_bringup robot.launch.py
 
 # 2. Raspberry Pi: SO-101 arm (follower_split, follower/ prefix) + wrist camera + arm mount TF
-#    (measure mount_*; yaw 3.14159 if the arm is on the back)
-ros2 launch mobile_manipulation robot_bringup.launch.py mount_x:=0.12 mount_y:=0.0 mount_z:=0.0 mount_yaw:=0.0
+#    (defaults = arm on the BACK: mount_x:=-0.12 mount_yaw:=3.14159; measure and override mount_*)
+ros2 launch mobile_manipulation robot_bringup.launch.py
 
 # 3. Laptop: Nav2 + vision + move_group + arm planner + state machine + RViz
 ros2 launch mobile_manipulation mission.launch.py map:=$HOME/maps/lab_map.yaml
-#    (back-mounted arm: add arm_on_back:=true allow_reverse:=true)
+#    (defaults: arm on the back, LiDAR filter runs here /scan -> /scan_filtered)
 
 # 4. Laptop: in RViz click "2D Pose Estimate" on the robot's real position, then go / stop / watch
 ros2 service call /state_machine/start std_srvs/srv/Trigger
@@ -29,8 +29,7 @@ ros2 launch mobile_manipulation mission.launch.py mode:=nav_only use_vision:=fal
 #   no hardware at all (Gazebo first: ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py):
 ros2 launch mobile_manipulation dry_run.launch.py
 
-# If the arm/platform shows in the LiDAR scan: Pi  -> robot_bringup.launch.py use_scan_filter:=true
-#                                               laptop -> mission.launch.py scan_topic:=scan_filtered
+# LiDAR filter runs on the laptop by default (mission.launch.py). Turn off: use_scan_filter:=false
 
 # One-time map (laptop, while driving with teleop):
 ros2 launch turtlebot3_cartographer cartographer.launch.py

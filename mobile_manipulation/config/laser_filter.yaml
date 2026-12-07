@@ -1,10 +1,12 @@
-# Hides the LiDAR angles blocked by the arm / caster platform (Burger LDS,
-# angle 0 = straight ahead, counter-clockwise positive, range -pi..pi).
+# Hides the LiDAR angles blocked by the back-mounted arm / caster platform.
+# Burger LDS scans run 0..2pi: angle 0 = straight ahead, counter-clockwise
+# positive, pi = straight back. This window is pi +/- 0.39 rad (22.5 deg).
+# Runs on the laptop (mission.launch.py): /scan -> /scan_filtered.
 
 scan_to_scan_filter_chain:
   ros__parameters:
     filter1:
-      name: front_window
+      name: back_window
       type: laser_filters/LaserScanAngularBoundsFilterInPlace
       params:
         lower_angle: 2.7489
