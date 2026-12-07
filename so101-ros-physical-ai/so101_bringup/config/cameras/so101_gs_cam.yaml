@@ -18,10 +18,18 @@
     # colors -- and so HSV thresholds in vision/config/block_pose.yaml -- stable
     # across scenes. Auto must be turned off first; 2800 is this camera's minimum
     # (lower values are clamped). Check with: v4l2-ctl -d /dev/cam_wrist --list-ctrls
+    #
+    # 640x360 is an exact 3x downscale of the sensor's 1920x1080 view (full FOV);
+    # 640x480 is a center crop that loses ~25% of the width, so don't use it.
+    # At 640 wide the camera only offers 30 fps (asking for e.g. 5/1 in the caps
+    # fails to negotiate), so videorate drops frames to 10 fps before conversion.
+    # Raw rgb8 at 10 fps = ~6.9 MB/s on the network (was ~31 MB/s at 1080p@5).
+    # Any change here must be matched in calibrations/cam_wrist.yaml.
     gscam_config: >
       v4l2src device=/dev/cam_wrist io-mode=2 do-timestamp=true
       extra-controls="c,white_balance_automatic=0,white_balance_temperature=2800" !
-      video/x-raw,format=YUY2,width=1920,height=1080,framerate=5/1 !
+      video/x-raw,format=YUY2,width=640,height=360,framerate=30/1 !
+      videorate drop-only=true ! video/x-raw,framerate=10/1 !
       videoconvert
 
 /static_camera/cam_overhead:
