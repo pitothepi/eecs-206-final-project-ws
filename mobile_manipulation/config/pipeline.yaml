@@ -16,7 +16,7 @@ state_machine:
     # Park this far from the block, facing it (on the robot->block line).   TUNE
     # = distance from base_footprint to where the arm grasps best on the floor.
     d_standoff: 0.35
-    arm_on_back: false                    # true: park facing away (arm on the back)
+    arm_on_back: true                     # arm is on the back: park facing away. false = front mount
 
     drop_pose: [1.0, 0.0, 0.0]            # x, y, yaw in map   TUNE: click it in RViz
     return_home: true

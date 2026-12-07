@@ -12,7 +12,14 @@ TurtleBot without the arm (fake block at a map position):
     ros2 launch mobile_manipulation mission.launch.py mode:=nav_only use_vision:=false \
         use_move_group:=false fake_block_xy:="[1.5, 0.3]"
 
+Defaults assume the arm is mounted on the BACK of the TurtleBot (arm_on_back,
+allow_reverse, footprint) and that /scan is filtered here on the laptop.
+Front-mounted arm: arm_on_back:=false allow_reverse:=false footprint:=<front polygon>.
+
 Starts:
+  - laser_filters scan_to_scan_filter_chain (config/laser_filter.yaml):
+    /scan -> /scan_filtered, hiding the arm/platform. Nav2 uses /scan_filtered.
+    It runs here because the Pi only runs the stock TB3 stack.
   - Nav2 (turtlebot3_navigation2, burger params) with a patched param file:
     footprint polygon (TB3 + caster platform + tucked arm), tighter goal
     tolerances, optional reversing, optional filtered scan, optional AMCL
@@ -47,6 +54,18 @@ def _setup(context):
     actions = []
     diameter = float(lc("object_diameter"))
 
+    # --- LiDAR filter (laptop side; the Pi runs only the stock TB3 stack) -----
+    use_filter = on("use_scan_filter") and on("use_nav2") and not bench
+    scan_topic = lc("scan_topic") or ("scan_filtered" if use_filter else "scan")
+    if use_filter:
+        actions.append(Node(
+            package="laser_filters", executable="scan_to_scan_filter_chain",
+            name="scan_to_scan_filter_chain",
+            parameters=[lc("scan_filter_config") or os.path.join(pkg, "config", "laser_filter.yaml"),
+                        sim],
+            remappings=[("scan", "/scan"), ("scan_filtered", "/scan_filtered")],
+        ))
+
     # --- Nav2 ------------------------------------------------------------
     if on("use_nav2") and not bench:
         tb3_nav = get_package_share_directory("turtlebot3_navigation2")
@@ -59,7 +78,7 @@ def _setup(context):
             xy_tol=float(lc("xy_goal_tolerance")),
             yaw_tol=float(lc("yaw_goal_tolerance")),
             min_vel_x=-0.10 if on("allow_reverse") else None,
-            scan_topic=lc("scan_topic"),
+            scan_topic=scan_topic,
             initial_pose=initial_pose,
         )
         actions.append(IncludeLaunchDescription(
@@ -165,12 +184,16 @@ def generate_launch_description():
         ("arm_on_back", "", "true for a back-mounted arm (empty = pipeline.yaml)"),
         ("initial_pose", "", "[x, y, yaw]: AMCL starts here (taped start spot / Gazebo)"),
         ("nav2_params", "", "base Nav2 params (default: TB3 burger.yaml)"),
-        ("footprint", "[[0.40, 0.13], [0.40, -0.13], [-0.12, -0.13], [-0.12, 0.13]]",
-         "TUNE: TB3 + caster platform + tucked arm, in base_footprint (m)"),
+        ("footprint", "[[0.12, 0.13], [0.12, -0.13], [-0.40, -0.13], [-0.40, 0.13]]",
+         "TUNE: TB3 + caster platform + tucked arm, in base_footprint (m); "
+         "default = arm on the back (front mount: [[0.40, 0.13], [0.40, -0.13], "
+         "[-0.12, -0.13], [-0.12, 0.13]])"),
         ("xy_goal_tolerance", "0.05", ""),
         ("yaw_goal_tolerance", "0.10", ""),
-        ("allow_reverse", "false", "true for a back-mounted arm"),
-        ("scan_topic", "scan", "scan_filtered if the Pi runs the laser filter"),
+        ("allow_reverse", "true", "true for a back-mounted arm (default); false for front"),
+        ("use_scan_filter", "true", "run the LiDAR filter here: /scan -> /scan_filtered"),
+        ("scan_filter_config", "", "laser_filters params (default: config/laser_filter.yaml)"),
+        ("scan_topic", "", "Nav2 scan topic (empty: scan_filtered if use_scan_filter else scan)"),
         ("vision_target_frame", "base_footprint", "floor-plane frame for block_pose_node"),
         ("object_diameter", "0.065", "target ball diameter (m); tennis-ball size"),
         ("vision_params", "", "block_pose_node params (default: yellow block_pose.yaml)"),

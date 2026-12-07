@@ -3,7 +3,8 @@
 Start the TB3 base separately first, as in the course labs:
     ros2 launch turtlebot3_bringup robot.launch.py
 Then:
-    ros2 launch mobile_manipulation robot_bringup.launch.py mount_x:=0.12 mount_z:=0.0 mount_yaw:=0.0
+    ros2 launch mobile_manipulation robot_bringup.launch.py
+(defaults: arm on the BACK, mount_x:=-0.12 mount_yaw:=3.14159; front mount: mount_x:=0.12 mount_yaw:=0.0)
 
 This is the team's existing arm bringup (so101_bringup/follower_split.launch.py,
 the same one follower_moveit_demo uses: arm_trajectory_controller +
@@ -14,7 +15,8 @@ gripper_controller), with what the mobile robot adds:
   - Wrist camera only (gscam). Its images carry frame_id
     "wrist_camera_optical_frame", so an identity TF links that name to the
     prefixed URDF frame follower/wrist_camera_optical_frame.
-  - Optional LiDAR filter if the arm/platform shows up in /scan.
+  - Optional LiDAR filter (use_scan_filter, off by default). The Pi only runs the
+    stock TB3 stack, so mission.launch.py runs the filter on the laptop instead.
 move_group runs on the laptop (mission.launch.py).
 """
 
@@ -65,7 +67,7 @@ def generate_launch_description():
     )
 
     # Arm mount: TB3 base_link -> SO-101 base. Measure with a tape measure.
-    # mount_yaw = 0 for a front-mounted arm, 3.14159 for a back-mounted arm.
+    # mount_yaw = 0 for a front-mounted arm, 3.14159 for a back-mounted arm (default).
     mount_tf = _static_tf("arm_mount_tf", "base_link", "follower/base_link",
                           (lc("mount_x"), lc("mount_y"), lc("mount_z")), lc("mount_yaw"))
     camera_alias_tf = _static_tf("wrist_camera_frame_alias",
@@ -90,12 +92,14 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "cameras_config",
             default_value=os.path.join(pkg, "config", "wrist_camera_only.yaml")),
-        DeclareLaunchArgument("mount_x", default_value="0.12", description="TUNE (m)"),
+        DeclareLaunchArgument("mount_x", default_value="-0.12",
+                              description="TUNE (m); negative = behind base_link (back mount)"),
         DeclareLaunchArgument("mount_y", default_value="0.0", description="TUNE (m)"),
         DeclareLaunchArgument("mount_z", default_value="0.0", description="TUNE (m)"),
-        DeclareLaunchArgument("mount_yaw", default_value="0.0",
-                              description="0 = front mount, 3.14159 = back mount"),
-        DeclareLaunchArgument("use_scan_filter", default_value="false"),
+        DeclareLaunchArgument("mount_yaw", default_value="3.14159",
+                              description="0 = front mount, 3.14159 = back mount (default)"),
+        DeclareLaunchArgument("use_scan_filter", default_value="false",
+                              description="normally false: mission.launch.py filters on the laptop"),
         DeclareLaunchArgument(
             "scan_filter_config",
             default_value=os.path.join(pkg, "config", "laser_filter.yaml")),
