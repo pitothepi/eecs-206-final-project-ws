@@ -68,13 +68,21 @@ class StandoffCalculator:
             return None
         return tf.transform.translation.x, tf.transform.translation.y
 
-    def compute(self, target_xy, robot_xy=None) -> Optional[Pose2D]:
-        """Standoff goal (x, y, yaw) in map_frame for a target at target_xy."""
+    def compute(self, target_xy, robot_xy=None, distance=None,
+                face_front=False) -> Optional[Pose2D]:
+        """Standoff goal (x, y, yaw) in map_frame for a target at target_xy.
+
+        distance overrides d_standoff (e.g. the staging distance). face_front
+        makes the goal face the target even with arm_on_back (the robot then
+        turns around in place before the final approach).
+        """
         if robot_xy is None:
             robot_xy = self.robot_xy()
             if robot_xy is None:
                 return None
-        d = -self.d_standoff if self.arm_on_back else self.d_standoff
+        d = abs(float(distance)) if distance is not None else self.d_standoff
+        if self.arm_on_back and not face_front:
+            d = -d
         x, y, yaw = standoff_along_line(target_xy, robot_xy, d)
         dist = math.hypot(target_xy[0] - robot_xy[0], target_xy[1] - robot_xy[1])
         self._node.get_logger().info(

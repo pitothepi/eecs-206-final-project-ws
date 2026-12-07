@@ -19,7 +19,13 @@ successful, and the state fails on a False result or a per-step timeout.
                    center/left/right again, up to search_base_turns turns
                    (5 x 60 deg = the full circle). Then fail "block not found".
   COMPUTE_STANDOFF StandoffCalculator (d_standoff back along robot->block line)
-  NAV2_APPROACH    tuck arm, NavigateToPose to the standoff goal
+  NAV2_APPROACH    tuck arm, then three steps:
+                   1. NavigateToPose to a staging pose staging_distance from the
+                      block, facing it (room to turn; loose xy tolerance)
+                   2. Nav2 Spin in place so the arm side (back if arm_on_back)
+                      points at the block from where the robot actually stopped
+                   3. Nav2 BackUp (arm on back) / DriveOnHeading (front) straight
+                      in until base_footprint is d_standoff from the block
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
   EXECUTE_GRASP    /open_gripper, pre-grasp, grasp, /close_gripper, lift, check, tuck
   NAV2_DELIVER     NavigateToPose to drop_pose, ~/place, /open_gripper, lift, tuck
@@ -40,6 +46,7 @@ open/close is used here because toggling is unsafe if a step was retried.
     ros2 topic echo /state_machine/state
 """
 
+import math
 import time
 from collections import deque
 from enum import Enum
@@ -48,7 +55,8 @@ import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Twist
-from nav2_msgs.action import NavigateToPose
+from builtin_interfaces.msg import Duration
+from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose, Spin
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -60,7 +68,7 @@ from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
-from mobile_manipulation.geometry import (quat_to_yaw, robust_center, search_plan,
+from mobile_manipulation.geometry import (facing_yaw, quat_to_yaw, robust_center, search_plan,
                                           turn_command, wrap_angle, yaw_to_quat)
 from mobile_manipulation.standoff_calculator import StandoffCalculator
 
@@ -98,6 +106,7 @@ class StateMachine(Node):
         self.perceive_max_spread = float(p("perceive_max_spread", 0.05).value)
         self.block_max_age = float(p("block_max_age_sec", 1.0).value)
         self.nav_timeout = float(p("nav_timeout_sec", 120.0).value)
+        self.deliver_tolerance = float(p("deliver_xy_tolerance", 0.35).value)
         self.arm_timeout = float(p("arm_step_timeout_sec", 30.0).value)
         self.nav_only_dwell = float(p("nav_only_dwell_sec", 3.0).value)
         self.verify_grasp = bool(p("verify_grasp", True).value)
@@ -114,6 +123,11 @@ class StateMachine(Node):
         self.turn_max_w = float(p("turn_max_angular", 0.5).value)
         self.turn_min_w = float(p("turn_min_angular", 0.15).value)
         self.turn_tol = float(p("turn_tolerance", 0.05).value)
+        # Approach: Nav2 to a staging pose, Spin to aim the arm side, then a
+        # straight Nav2 BackUp / DriveOnHeading in to d_standoff.
+        self.staging_distance = float(p("staging_distance", 0.7).value)
+        self.final_approach_speed = float(p("final_approach_speed", 0.05).value)
+        self.min_final_approach = float(p("min_final_approach", 0.02).value)
         arm_ns = p("arm_planner_ns", "/so101_arm_planner").value.rstrip("/")
 
         self._tf_buffer = Buffer()
@@ -122,6 +136,10 @@ class StateMachine(Node):
             self, self._tf_buffer, self.map_frame, self.robot_frame,
             p("d_standoff", 0.35).value, p("arm_on_back", False).value)
         self._nav_ac = ActionClient(self, NavigateToPose, p("nav_action", "navigate_to_pose").value)
+        self._spin_ac = ActionClient(self, Spin, p("spin_action", "spin").value)
+        self._backup_ac = ActionClient(self, BackUp, p("backup_action", "backup").value)
+        self._drive_ac = ActionClient(
+            self, DriveOnHeading, p("drive_on_heading_action", "drive_on_heading").value)
 
         def cli(name):
             return self.create_client(Trigger, name)
@@ -245,36 +263,138 @@ class StateMachine(Node):
             return client.call_async(Trigger.Request())
         return (key, start, self.arm_timeout)
 
-    def _nav(self, label, goal_fn):
-        """Step: NavigateToPose to goal_fn() -> (x, y, yaw) (skipped without Nav2)."""
+    def _nav(self, label, goal_fn, close_enough=None):
+        """Step: NavigateToPose to goal_fn() -> (x, y, yaw) (skipped without Nav2).
+
+        close_enough (m): finish as soon as Nav2's feedback puts the robot this
+        close to the goal (heading ignored), cancelling the rest. A per-goal
+        tolerance looser than Nav2's global xy_goal_tolerance.
+        """
+        target = {}
+
+        def make_goal():
+            x, y, yaw = goal_fn()
+            target["xy"] = (x, y)
+            goal = NavigateToPose.Goal()
+            goal.pose = self._standoff.to_pose_stamped((x, y, yaw))
+            self.get_logger().info(f"{label}: ({x:.2f}, {y:.2f}, yaw {yaw:.2f})"
+                                   + (f", done within {close_enough:.2f} m" if close_enough else ""))
+            return goal
+
+        def reached(fb):
+            p = fb.feedback.current_pose.pose.position
+            d = math.hypot(p.x - target["xy"][0], p.y - target["xy"][1])
+            if d <= close_enough:
+                self.get_logger().info(f"{label}: {d:.2f} m from goal, close enough")
+                return True
+            return False
+        return self._action(label, self._nav_ac, make_goal, self.nav_timeout,
+                            done_fn=reached if close_enough else None)
+
+    def _action(self, label, client, goal_fn, timeout, done_fn=None):
+        """Step: send goal_fn() to a Nav2 action (skipped without Nav2).
+
+        goal_fn runs when the step starts; it returns the goal, None to fail the
+        step, or True to skip it. done_fn(feedback) -> True ends the step early
+        with success and cancels the goal.
+        """
         if not self._use_nav:
             return (label, lambda: True, 1.0)
 
         def start():
-            x, y, yaw = goal_fn()
-            if not self._nav_ac.server_is_ready():
-                self.get_logger().error("Nav2 navigate_to_pose not available")
+            if not client.server_is_ready():
+                self.get_logger().error(f"Nav2 action '{client._action_name}' not available")
                 return False
-            goal = NavigateToPose.Goal()
-            goal.pose = self._standoff.to_pose_stamped((x, y, yaw))
-            self.get_logger().info(f"{label}: ({x:.2f}, {y:.2f}, yaw {yaw:.2f})")
+            goal = goal_fn()
+            if goal is None or goal is True:
+                return goal is True
             out = Future()
 
+            handles = []
+
             def on_result(rf):
-                self._nav_handle = None
-                out.set_result(rf.result().status == GoalStatus.STATUS_SUCCEEDED)
+                if self._nav_handle in handles:
+                    self._nav_handle = None
+                if not out.done():  # not already finished early by done_fn
+                    out.set_result(rf.result().status == GoalStatus.STATUS_SUCCEEDED)
+
+            def on_feedback(fb):
+                if out.done() or not done_fn(fb):
+                    return
+                out.set_result(True)
+                if handles:
+                    handles[0].cancel_goal_async()  # Nav2 stops the robot
 
             def on_goal(gf):
                 handle = gf.result()
                 if handle is None or not handle.accepted:
                     out.set_result(False)
                     return
+                handles.append(handle)
+                if out.done():  # finished before the handle arrived
+                    handle.cancel_goal_async()
+                    return
                 self._nav_handle = handle
                 handle.get_result_async().add_done_callback(on_result)
 
-            self._nav_ac.send_goal_async(goal).add_done_callback(on_goal)
+            client.send_goal_async(
+                goal, feedback_callback=on_feedback if done_fn else None,
+            ).add_done_callback(on_goal)
             return out
-        return (label, start, self.nav_timeout)
+        return (label, start, timeout)
+
+    @staticmethod
+    def _duration(seconds):
+        return Duration(sec=int(seconds), nanosec=int((seconds % 1.0) * 1e9))
+
+    def _robot_map_pose(self, why):
+        """(x, y, yaw) of the robot in map, or None (logged)."""
+        try:
+            tf = self._tf_buffer.lookup_transform(self.map_frame, self.robot_frame, Time())
+        except TransformException as e:
+            self.get_logger().error(f"{why}: no robot pose in {self.map_frame}: {e}")
+            return None
+        t, q = tf.transform.translation, tf.transform.rotation
+        return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
+
+    def _spin_to_face_block(self):
+        """Step 2: Nav2 Spin so the arm side points at the block from where we stopped."""
+        def make_goal():
+            pose = self._robot_map_pose("face block")
+            if pose is None:
+                return None
+            want = facing_yaw(pose[:2], self._block_map[:2], self._standoff.arm_on_back)
+            delta = wrap_angle(want - pose[2])
+            self.get_logger().info(f"face block: spin {math.degrees(delta):.1f} deg")
+            if abs(delta) < self.turn_tol:
+                return True
+            # Spin's target_yaw is relative, sign = direction.
+            return Spin.Goal(target_yaw=float(delta),
+                             time_allowance=self._duration(self.nav_timeout))
+        return self._action("face block", self._spin_ac, make_goal, self.nav_timeout)
+
+    def _final_approach(self):
+        """Step 3: straight in (BackUp for a back-mounted arm) until d_standoff from the block."""
+        back = self._standoff.arm_on_back
+        client, cls = (self._backup_ac, BackUp) if back else (self._drive_ac, DriveOnHeading)
+
+        def make_goal():
+            pose = self._robot_map_pose("final approach")
+            if pose is None:
+                return None
+            dist = math.hypot(self._block_map[0] - pose[0], self._block_map[1] - pose[1])
+            travel = dist - self._standoff.d_standoff
+            self.get_logger().info(
+                f"final approach: block {dist:.2f} m away, "
+                f"{'backing up' if back else 'driving'} {travel:.2f} m")
+            if travel < self.min_final_approach:
+                return True
+            speed = max(self.final_approach_speed, 1e-3)
+            goal = cls.Goal(speed=float(speed),
+                            time_allowance=self._duration(travel / speed + 10.0))
+            goal.target.x = float(travel)  # BackUp takes a positive distance and drives backward
+            return goal
+        return self._action("final approach", client, make_goal, self.nav_timeout)
 
     def _wait(self, label, seconds):
         """Step: non-blocking pause."""
@@ -290,19 +410,28 @@ class StateMachine(Node):
         return (label, start, seconds + 5.0)
 
     def _turn(self, label, angle):
-        """Step: rotate the base in place by angle (rad) with /cmd_vel."""
+        """Step: rotate the base in place by angle (rad) with /cmd_vel.
+
+        angle may be a callable, evaluated when the step starts; it returns the
+        angle, or None to fail the step.
+        """
         if not self._use_nav:
             return (label, lambda: True, 1.0)
 
         def start():
+            a = angle() if callable(angle) else angle
+            if a is None:
+                return False
             yaw = self._yaw()
             if yaw is None:
                 self.get_logger().error(f"no TF {self.odom_frame} -> {self.robot_frame}")
                 return False
-            self._turn_target = wrap_angle(yaw + angle)
+            self._turn_target = wrap_angle(yaw + a)
             self._turn_future = Future()
             return self._turn_future
-        return (label, start, abs(angle) / max(self.turn_min_w, 1e-3) + 5.0)
+        worst = math.pi if callable(angle) else abs(angle)
+        return (label, start, worst / max(self.turn_min_w, 1e-3) + 5.0)
+
 
     def _yaw(self):
         try:
@@ -456,14 +585,22 @@ class StateMachine(Node):
 
     def _compute_standoff(self):
         self._enter(S.COMPUTE_STANDOFF)
-        goal = self._standoff.compute(self._block_map[:2])
+        # Staging pose: staging_distance out, FACING the block, so Nav2 never has to
+        # manoeuvre or reverse near it. Spin + straight approach do the rest.
+        goal = self._standoff.compute(self._block_map[:2],
+                                      distance=max(self.staging_distance,
+                                                   self._standoff.d_standoff),
+                                      face_front=True)
         if goal is None:
             self._fail("no robot pose in map (localized?)")
             return
         self._standoff_goal = goal
-        self._enter(S.NAV2_APPROACH,
-                    [self._call("tuck"), self._nav("approach", lambda: self._standoff_goal)],
-                    after=self._compute_arm_ik)
+        self._enter(S.NAV2_APPROACH, [
+            self._call("tuck"),
+            self._nav("staging", lambda: self._standoff_goal),  # 1. room to turn
+            self._spin_to_face_block(),                          # 2. aim the arm side
+            self._final_approach(),                              # 3. straight in
+        ], after=self._compute_arm_ik)
 
     def _compute_arm_ik(self):
         self._enter(S.COMPUTE_ARM_IK,
@@ -495,7 +632,8 @@ class StateMachine(Node):
 
     def _deliver(self):
         steps = [
-            self._nav("deliver", lambda: tuple(self.drop_pose)),
+            self._nav("deliver", lambda: tuple(self.drop_pose),
+                      close_enough=self.deliver_tolerance or None),
             self._call("place"), self._call("open"), self._call("lift"), self._call("tuck"),
         ]
         if self.return_home and self._home is not None:

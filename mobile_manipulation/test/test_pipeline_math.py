@@ -87,3 +87,28 @@ def test_search_plan_full_covers_a_circle():
 def test_search_plan_modes():
     assert search_plan(5, use_arm=False, use_base=True) == [["turn"]] * 5
     assert search_plan(5, use_arm=True, use_base=False) == [["scan_left"], ["scan_right"]]
+
+
+def test_facing_yaw_front_and_back():
+    from mobile_manipulation.geometry import facing_yaw
+    # Target straight +x of the robot.
+    assert facing_yaw((0.0, 0.0), (1.0, 0.0)) == pytest.approx(0.0)
+    assert abs(facing_yaw((0.0, 0.0), (1.0, 0.0), back=True)) == pytest.approx(math.pi)
+    # Target straight +y: front faces +90 deg, back mount faces -90 deg.
+    assert facing_yaw((1.0, 1.0), (1.0, 2.0)) == pytest.approx(math.pi / 2)
+    assert facing_yaw((1.0, 1.0), (1.0, 2.0), back=True) == pytest.approx(-math.pi / 2)
+
+
+def test_facing_yaw_corrects_parking_offset():
+    # Planned standoff for a back mount, then the robot stops 0.15 m to the side:
+    # the re-aimed heading must still put the back on the target.
+    from mobile_manipulation.geometry import facing_yaw
+    target = (2.0, 0.0)
+    gx, gy, gyaw = standoff_along_line(target, (0.0, 0.0), -0.35)
+    actual = (gx, gy + 0.15)
+    yaw = facing_yaw(actual, target, back=True)
+    back_dir = (math.cos(yaw + math.pi), math.sin(yaw + math.pi))
+    to_target = np.subtract(target, actual)
+    to_target /= np.linalg.norm(to_target)
+    assert np.dot(back_dir, to_target) == pytest.approx(1.0)
+    assert abs(yaw - gyaw) > math.radians(10)  # the planned yaw alone would miss

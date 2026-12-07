@@ -49,7 +49,6 @@ def generate_launch_description():
             "fake_block_xy": PythonExpression(["'[", lc("block_x"), ", ", lc("block_y"), "]'"]),
             "drop_pose": PythonExpression(["'[", lc("drop_x"), ", ", lc("drop_y"), ", 0.0]'"]),
             "arm_on_back": PythonExpression(["'true' if "] + back + [" else 'false'"]),
-            "allow_reverse": PythonExpression(["'true' if "] + back + [" else 'false'"]),
         }.items(),
     )
 

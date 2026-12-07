@@ -13,8 +13,10 @@ TurtleBot without the arm (fake block at a map position):
         use_move_group:=false fake_block_xy:="[1.5, 0.3]"
 
 Defaults assume the arm is mounted on the BACK of the TurtleBot (arm_on_back,
-allow_reverse, footprint) and that /scan is filtered here on the laptop.
-Front-mounted arm: arm_on_back:=false allow_reverse:=false footprint:=<front polygon>.
+footprint) and that /scan is filtered here on the laptop. Nav2 always drives
+forward to a staging pose facing the block; the state machine then uses Nav2
+Spin + BackUp to turn around and back in (see state_machine.py).
+Front-mounted arm: arm_on_back:=false footprint:=<front polygon>.
 
 Starts:
   - laser_filters scan_to_scan_filter_chain (config/laser_filter.yaml):
@@ -188,9 +190,11 @@ def generate_launch_description():
          "TUNE: TB3 + caster platform + tucked arm, in base_footprint (m); "
          "default = arm on the back (front mount: [[0.40, 0.13], [0.40, -0.13], "
          "[-0.12, -0.13], [-0.12, 0.13]])"),
-        ("xy_goal_tolerance", "0.05", ""),
-        ("yaw_goal_tolerance", "0.10", ""),
-        ("allow_reverse", "true", "true for a back-mounted arm (default); false for front"),
+        ("xy_goal_tolerance", "0.15",
+         "m, for NavigateToPose (staging, drop-off). Loose on purpose: Spin + BackUp "
+         "re-aim and set the final distance. Too tight and DWB circles near the goal."),
+        ("yaw_goal_tolerance", "0.10", "rad (the Spin step re-aims at the block afterwards)"),
+        ("allow_reverse", "false", "let NavigateToPose drive backward (not needed: BackUp does the final reverse)"),
         ("use_scan_filter", "true", "run the LiDAR filter here: /scan -> /scan_filtered"),
         ("scan_filter_config", "", "laser_filters params (default: config/laser_filter.yaml)"),
         ("scan_topic", "", "Nav2 scan topic (empty: scan_filtered if use_scan_filter else scan)"),

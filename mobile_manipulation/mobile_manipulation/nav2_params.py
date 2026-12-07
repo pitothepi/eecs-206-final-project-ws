@@ -3,11 +3,16 @@
 Changes applied by ``patch_nav2_params``:
   - every ``robot_radius`` (local + global costmap) -> ``footprint`` polygon, so
     the caster platform and the tucked arm are part of the robot's outline
-  - every ``xy_goal_tolerance`` / ``yaw_goal_tolerance`` -> tighter values
-    (TB3 default 0.25 m is too coarse to park within arm reach)
+  - every ``xy_goal_tolerance`` / ``yaw_goal_tolerance`` (goal checker and DWB,
+    kept equal) -> our values. Don't go much below ~0.1 m: DWB on the Burger
+    circles around the goal trying to hit it. The state machine fixes heading.
   - optionally every ``min_vel_x`` -> negative, to allow reversing (back-mounted arm)
   - optionally the laser topic (AMCL ``scan_topic`` and costmap observation
     sources ``topic: /scan``) -> a filtered scan topic
+  - a ``behavior_server`` section (Spin / BackUp / DriveOnHeading), if missing.
+    The TB3 Humble burger.yaml still names it ``recoveries_server`` (pre-Humble),
+    so Humble's behavior_server would otherwise run on built-in defaults. The
+    state machine's final approach uses these actions.
   - optionally AMCL ``set_initial_pose`` + ``initial_pose`` (x, y, yaw), so the
     robot is localized at a taped start spot without clicking 2D Pose Estimate
 """
@@ -18,6 +23,26 @@ import os
 import yaml
 
 DEFAULT_SCAN_TOPIC = "scan"
+
+# Nav2 Humble behavior_server. Collision checks use the local costmap and the
+# published (patched) footprint. Rotation kept gentle: the tucked arm sticks out.
+BEHAVIOR_SERVER = {
+    "costmap_topic": "local_costmap/costmap_raw",
+    "footprint_topic": "local_costmap/published_footprint",
+    "cycle_frequency": 10.0,
+    "behavior_plugins": ["spin", "backup", "drive_on_heading", "wait"],
+    "spin": {"plugin": "nav2_behaviors/Spin"},
+    "backup": {"plugin": "nav2_behaviors/BackUp"},
+    "drive_on_heading": {"plugin": "nav2_behaviors/DriveOnHeading"},
+    "wait": {"plugin": "nav2_behaviors/Wait"},
+    "global_frame": "odom",
+    "robot_base_frame": "base_link",
+    "transform_tolerance": 0.1,
+    "simulate_ahead_time": 2.0,
+    "max_rotational_vel": 0.6,
+    "min_rotational_vel": 0.3,
+    "rotational_acc_lim": 1.5,
+}
 
 
 def find_burger_params(share_dir: str, distro: str = "") -> str:
@@ -63,6 +88,9 @@ def patch_nav2_params(params, footprint: str, xy_tol: float, yaw_tol: float,
                 walk(item)
 
     walk(params)
+
+    if "behavior_server" not in params:
+        params["behavior_server"] = {"ros__parameters": dict(BEHAVIOR_SERVER)}
 
     if initial_pose is not None:
         x, y, yaw = (float(v) for v in initial_pose)
