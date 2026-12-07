@@ -199,6 +199,12 @@ def standoff_along_line(obj_xy, robot_xy, d_standoff):
     return solve_standoff(obj_xy, robot_xy, (float(d_standoff), 0.0))
 
 
+def facing_yaw(robot_xy, target_xy, back=False):
+    """Map yaw that points the robot's front (or back, if back) at target_xy."""
+    yaw = math.atan2(target_xy[1] - robot_xy[1], target_xy[0] - robot_xy[0])
+    return wrap_angle(yaw + math.pi) if back else yaw
+
+
 def wrist_z_targets(z_object, gripper_length, pre_grasp_clearance, grasp_clearance,
                     z_floor=None, min_floor_clearance=0.0):
     """(z_pregrasp, z_grasp) for the IK link, optionally clamped above the floor.

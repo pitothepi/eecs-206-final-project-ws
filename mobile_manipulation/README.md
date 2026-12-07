@@ -61,6 +61,7 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | `mount_x/y/z`, `mount_yaw` | `robot_bringup.launch.py` args | Tape-measure from the TB3 `base_link` to the arm base. Yaw is 0 for a front mount, π for a back mount. **Defaults are for the back mount** (`mount_x` −0.12, `mount_yaw` π). |
 | `footprint` | `mission.launch.py` arg | A polygon around the TB3, the caster platform and the tucked arm. |
 | `d_standoff`, `arm_on_back` | `config/pipeline.yaml` | The distance from `base_footprint` to where the arm grasps best. `arm_on_back: true` and `allow_reverse:=true` are the defaults (back mount); set both false for a front mount. |
+| `xy_goal_tolerance`, `yaw_goal_tolerance` | `mission.launch.py` args | Defaults 0.15 m / 0.10 rad. Keep xy loose: below ~0.1 m DWB circles around the goal. After parking, the state machine turns in place so the arm side points exactly at the block (`face_block_after_approach`, accuracy `turn_tolerance`). |
 | `scan_joints` | `pipeline.yaml` | The wrist camera must look **down** at the floor past the gripper. |
 | `search_pan_offset`, `search_turn_rad` | `pipeline.yaml` | The camera views should overlap a little: pan the arm by hand and watch the debug image. |
 | `turn_min_angular` | `pipeline.yaml` | The lowest `/cmd_vel` turn rate at which the robot still actually turns. |
@@ -72,6 +73,7 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | Yellow HSV range | `vision/config/block_pose.yaml` or `vision_params:=` | Look at `/block_detector/debug_image`: only the ball should light up. Raise the upper hue to about 40 if a greenish-yellow ball is only partly detected. |
 | `gripper_closed`, `gripper_empty_threshold` | `pipeline.yaml` | Read the gripper joint after closing, once with the block and once without. |
 | `move_duration_sec` | `pipeline.yaml` | Start slow (5 s). |
+| `deliver_xy_tolerance` | `pipeline.yaml` | Default 0.35 m. The drop-off goal counts as reached (and Nav2 is cancelled) once the robot is this close, heading ignored. 0 = Nav2's own tolerances. |
 | `drop_pose`, `place_xy` | `pipeline.yaml` | Click the spot on the map in RViz. |
 | LiDAR filter angles | `config/laser_filter.yaml` | Only if the arm or platform shows up in `/scan`. |
 

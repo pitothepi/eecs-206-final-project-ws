@@ -102,3 +102,18 @@ def test_initial_pose_sets_amcl():
     amcl = params["amcl"]["ros__parameters"]
     assert amcl["set_initial_pose"] is True
     assert amcl["initial_pose"] == {"x": -2.0, "y": -0.5, "z": 0.0, "yaw": 0.3}
+
+
+def test_behavior_server_added_for_spin_and_backup():
+    p = _patched()
+    bs = p["behavior_server"]["ros__parameters"]
+    assert {"spin", "backup", "drive_on_heading"} <= set(bs["behavior_plugins"])
+    assert bs["backup"]["plugin"] == "nav2_behaviors/BackUp"
+    assert bs["footprint_topic"] == "local_costmap/published_footprint"
+
+
+def test_existing_behavior_server_kept():
+    src = copy.deepcopy(BURGER_LIKE)
+    src["behavior_server"] = {"ros__parameters": {"cycle_frequency": 5.0}}
+    patch_nav2_params(src, footprint=FP, xy_tol=0.05, yaw_tol=0.1)
+    assert src["behavior_server"]["ros__parameters"] == {"cycle_frequency": 5.0}

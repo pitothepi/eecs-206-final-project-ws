@@ -19,6 +19,10 @@ state_machine:
     arm_on_back: true                     # arm is on the back: park facing away. false = front mount
 
     drop_pose: [1.0, 0.0, 0.0]            # x, y, yaw in map   TUNE: click it in RViz
+    # The drop-off only presents the object, so stop as soon as the robot is
+    # this close (heading ignored) instead of Nav2's tight global tolerance.
+    # 0 = use Nav2's own tolerances.
+    deliver_xy_tolerance: 0.35
     return_home: true
     nav_timeout_sec: 120.0
     arm_step_timeout_sec: 30.0
@@ -40,7 +44,15 @@ state_machine:
     turn_kp: 1.5
     turn_max_angular: 0.5                 # rad/s (lab 8 MAX_ANGULAR is 2.0)
     turn_min_angular: 0.15                # TUNE: lowest speed that still turns
-    turn_tolerance: 0.05
+    turn_tolerance: 0.05                  # rad: also skips a "face block" spin smaller than this
+
+    # Approach (all Nav2): 1) NavigateToPose to a staging pose staging_distance
+    # from the block, facing it; 2) Nav2 Spin so the arm side points at the block
+    # from where the robot actually stopped; 3) Nav2 BackUp (arm on back) or
+    # DriveOnHeading (front) straight in to d_standoff.
+    staging_distance: 0.7                 # TUNE: room for the robot + arm to turn in place
+    final_approach_speed: 0.05            # m/s for step 3
+    min_final_approach: 0.02              # m: skip step 3 if already this close to d_standoff
 
     # Grasp check: gripper joint after closing. Empty jaw closes past this.   TUNE
     verify_grasp: true
