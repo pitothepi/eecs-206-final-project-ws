@@ -34,8 +34,9 @@ successful, and the state fails on a False result or a per-step timeout.
                       in until base_footprint is d_standoff from the block
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
   EXECUTE_GRASP    /open_gripper, pre-grasp, grasp, /close_gripper, lift, check, tuck
-  NAV2_DELIVER     NavigateToPose to drop_pose, ~/place, /open_gripper, lift, tuck
-                   [, return to start if return_home]
+  NAV2_DELIVER     NavigateToPose to drop_pose (or the start pose if drop_at_start),
+                   ~/place, /open_gripper, lift, tuck
+                   [, return to start if return_home and not drop_at_start]
 
 Modes (param ``mode``), so the arm and TurtleBot halves can be tested apart:
   full      everything above
@@ -107,6 +108,8 @@ class StateMachine(Node):
         self.block_frame = p("block_frame", "block").value
         self.drop_pose = [float(v) for v in p("drop_pose", [1.0, 0.0, 0.0]).value]
         self.return_home = bool(p("return_home", False).value)
+        # Deliver to where the mission was started (pose incl. heading) instead of drop_pose.
+        self.drop_at_start = bool(p("drop_at_start", True).value)
         self.perceive_samples = int(p("perceive_samples", 5).value)
         self.perceive_timeout = float(p("perceive_timeout_sec", 3.0).value)  # per view
         self.perceive_max_spread = float(p("perceive_max_spread", 0.05).value)
@@ -701,7 +704,11 @@ class StateMachine(Node):
         if robot is None:
             self._fail("no robot pose in map: set 2D Pose Estimate in RViz (or initial_pose)")
             return
-        self._home = (robot[0], robot[1], 0.0)
+        pose = self._robot_map_pose("start")
+        self._home = tuple(pose) if pose is not None else (robot[0], robot[1], 0.0)
+        if self.drop_at_start:
+            self.get_logger().info(f"drop-off = start pose ({self._home[0]:.2f}, "
+                                   f"{self._home[1]:.2f}, yaw {self._home[2]:.2f})")
         self._search = deque(search_plan(self.search_base_turns, self._use_arm, self._use_nav))
         self._search_total = len(self._search)
         self._enter(S.PERCEIVE_OBJECT, [self._call("open"), self._call("search_pose")],
@@ -813,12 +820,13 @@ class StateMachine(Node):
         self._enter(S.EXECUTE_GRASP, steps, after=self._deliver)
 
     def _deliver(self):
+        at_start = self.drop_at_start and self._home is not None
+        drop = self._home if at_start else tuple(self.drop_pose)
         steps = [
-            self._nav("deliver", lambda: tuple(self.drop_pose),
-                      close_enough=self.deliver_tolerance or None),
+            self._nav("deliver", lambda: drop, close_enough=self.deliver_tolerance or None),
             self._call("place"), self._call("open"), self._call("lift"), self._call("tuck"),
         ]
-        if self.return_home and self._home is not None:
+        if self.return_home and self._home is not None and not at_start:
             steps.append(self._nav("home", lambda: self._home))
         self._enter(S.NAV2_DELIVER, steps, after=self._done)
 

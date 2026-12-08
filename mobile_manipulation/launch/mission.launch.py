@@ -172,6 +172,7 @@ def _setup(context):
         fsm_over["mode"] = mode
     if lc("drop_pose"):
         fsm_over["drop_pose"] = [float(v) for v in yaml.safe_load(lc("drop_pose"))]
+        fsm_over["drop_at_start"] = False  # an explicit drop_pose wins
     if lc("d_standoff"):
         fsm_over["d_standoff"] = float(lc("d_standoff"))
     if lc("arm_on_back"):
@@ -199,7 +200,7 @@ def generate_launch_description():
         ("use_arm", "true", "start so101_arm_planner (never in nav_only)"),
         ("use_rviz", "true", ""),
         ("fake_block_xy", "", "[x, y] in map: publish a fake block (testing)"),
-        ("drop_pose", "", "[x, y, yaw] in map (empty = pipeline.yaml)"),
+        ("drop_pose", "", "[x, y, yaw] in map (empty: start pose, or pipeline.yaml if drop_at_start false)"),
         ("d_standoff", "", "m (empty = pipeline.yaml)"),
         ("arm_on_back", "", "true for a back-mounted arm (empty = pipeline.yaml)"),
         ("initial_pose", "", "[x, y, yaw]: AMCL starts here (taped start spot / Gazebo)"),

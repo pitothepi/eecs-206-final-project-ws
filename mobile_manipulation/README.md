@@ -77,7 +77,7 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | `gripper_closed`, `gripper_empty_threshold` | `pipeline.yaml` | Read the gripper joint after closing, once with the block and once without. |
 | `move_duration_sec` | `pipeline.yaml` | Start slow (5 s). |
 | `deliver_xy_tolerance` | `pipeline.yaml` | Default 0.35 m. The drop-off goal counts as reached (and Nav2 is cancelled) once the robot is this close, heading ignored. 0 = Nav2's own tolerances. |
-| `drop_pose`, `place_xy` | `pipeline.yaml` | Click the spot on the map in RViz. |
+| `drop_at_start`, `drop_pose`, `place_xy` | `pipeline.yaml` | `drop_at_start: true` (default) drops off at the pose where the mission started; a `drop_pose:=[x, y, yaw]` launch arg overrides it. Otherwise click `drop_pose` on the map in RViz. |
 | LiDAR filter angles | `config/laser_filter.yaml` | Only if the arm or platform shows up in `/scan`. |
 
 ### Where this differs from the lab 5 (UR7e) spec
