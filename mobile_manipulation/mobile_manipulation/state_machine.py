@@ -144,7 +144,7 @@ class StateMachine(Node):
         self._tf_listener = TransformListener(self._tf_buffer, self)
         self._standoff = StandoffCalculator(
             self, self._tf_buffer, self.map_frame, self.robot_frame,
-            p("d_standoff", 0.35).value, p("arm_on_back", False).value)
+            p("d_standoff", 0.40).value, p("arm_on_back", False).value)
         self._nav_ac = ActionClient(self, NavigateToPose, p("nav_action", "navigate_to_pose").value)
         self._spin_ac = ActionClient(self, Spin, p("spin_action", "spin").value)
         self._backup_ac = ActionClient(self, BackUp, p("backup_action", "backup").value)
