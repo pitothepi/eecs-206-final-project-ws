@@ -52,6 +52,10 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
+from moveit_msgs.msg import CollisionObject, PlanningScene
+from moveit_msgs.srv import ApplyPlanningScene
+from shape_msgs.msg import SolidPrimitive
+from geometry_msgs.msg import Pose
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
@@ -132,6 +136,13 @@ class So101ArmPlanner(Node):
         self.ik_timeout = float(p("ik_timeout_sec", 1.0).value)
         self.avoid_collisions = bool(p("avoid_collisions", True).value)
         self.call_timeout = float(p("call_timeout_sec", 20.0).value)
+        # MoveIt world obstacles (frame ik_frame = the arm base), so IK keeps the arm,
+        # gripper and wrist camera clear of them. The floor plane comes from
+        # floor_frame / bench_floor_z. body_boxes: flat list, 6 numbers per box
+        # [cx, cy, cz, sx, sy, sz] (m, arm base frame); zero-size boxes are ignored.
+        self.add_floor = bool(p("add_floor", True).value)
+        self.floor_padding = float(p("floor_padding", -0.005).value)
+        self.body_boxes = [float(v) for v in p("body_boxes", [0.0] * 6).value]
 
         cb = ReentrantCallbackGroup()
         self._tf_buffer = Buffer()
@@ -152,6 +163,11 @@ class So101ArmPlanner(Node):
         self._grip_ac = ActionClient(self, self._grip_type, p(
             "gripper_action", "/follower/gripper_controller/gripper_cmd").value,
             callback_group=cb)
+
+        self._scene_cli = self.create_client(ApplyPlanningScene, "/apply_planning_scene",
+                                             callback_group=cb)
+        self._scene_done = False
+        self._scene_timer = self.create_timer(2.0, self._try_scene, callback_group=cb)
 
         self._js_lock = threading.Lock()
         self._joints: Dict[str, float] = {}
@@ -275,7 +291,75 @@ class So101ArmPlanner(Node):
             self.get_logger().warn(f"No TF for {self.floor_frame}; using bench_floor_z")
         return self.bench_floor_z
 
+    # ------------------------------------------------------------ world model
+    def _world_objects(self) -> Optional[List[CollisionObject]]:
+        """Floor + body boxes, or None if the floor height isn't known yet."""
+        objs = []
+
+        def box(name, center, size):
+            o = CollisionObject()
+            o.header.frame_id = self.ik_frame
+            o.id = name
+            prim = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[float(v) for v in size])
+            pose = Pose()
+            pose.position.x, pose.position.y, pose.position.z = (float(v) for v in center)
+            pose.orientation.w = 1.0
+            o.primitives, o.primitive_poses, o.operation = [prim], [pose], CollisionObject.ADD
+            return o
+
+        if self.add_floor:
+            if self.floor_frame:
+                origin = self._locator.frame_origin_in(self.arm_base_frame, self.floor_frame)
+                if origin is None:
+                    return None
+                z = float(origin[2])
+            else:
+                z = self.bench_floor_z
+            top = z + self.floor_padding
+            objs.append(box("floor", (0.0, 0.0, top - 0.05), (3.0, 3.0, 0.1)))
+        b = self.body_boxes
+        for i in range(len(b) // 6):
+            c, sz = b[6 * i:6 * i + 3], b[6 * i + 3:6 * i + 6]
+            if min(sz) > 0.0:
+                objs.append(box(f"body_{i}", c, sz))
+        return objs
+
+    def _apply_scene(self, wait: bool) -> bool:
+        objs = self._world_objects()
+        if objs is None or not self._scene_cli.service_is_ready():
+            return False
+        req = ApplyPlanningScene.Request()
+        req.scene = PlanningScene(is_diff=True)
+        req.scene.world.collision_objects = objs
+        fut = self._scene_cli.call_async(req)
+        if not wait:
+            fut.add_done_callback(lambda f: self._scene_applied(f, objs))
+            return True
+        res = self._wait(fut, 5.0)
+        return self._scene_applied(fut if res is not None else None, objs)
+
+    def _scene_applied(self, fut, objs) -> bool:
+        ok = fut is not None and fut.result() is not None and fut.result().success
+        if ok and not self._scene_done:
+            self._scene_done = True
+            floor = [o for o in objs if o.id == "floor"]
+            self.get_logger().info(
+                "MoveIt world: " + ", ".join(o.id for o in objs)
+                + (f" (floor top z {floor[0].primitive_poses[0].position.z + 0.05:.3f} in "
+                   f"{self.ik_frame})" if floor else ""))
+        return ok
+
+    def _try_scene(self):
+        """Timer: add the world objects once move_group and the floor TF are up."""
+        if self._scene_done:
+            self._scene_timer.cancel()
+            return
+        self._apply_scene(wait=False)
+
     def _compute_grasp_ik(self):
+        # Re-apply: the floor follows the mount TF, and move_group may have restarted.
+        if (self.add_floor or self.body_boxes) and not self._apply_scene(wait=True):
+            self.get_logger().warn("couldn't update the MoveIt world (floor); IK without it")
         block = self._locator.locate(self.arm_base_frame)
         if block is None:
             return False, f"block not visible in {self.arm_base_frame}"
