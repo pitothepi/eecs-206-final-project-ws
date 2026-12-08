@@ -95,6 +95,21 @@ def test_find_missing(tmp_path):
         find_burger_params(str(tmp_path))
 
 
+def test_slam_section_added_with_filtered_scan():
+    defaults = {"slam_toolbox": {"ros__parameters": {"scan_topic": "/scan", "solver_plugin": "x",
+                                                     "max_laser_range": 20.0}}}
+    p = _patched(scan_topic="scan_filtered", slam_defaults=defaults)
+    slam = p["slam_toolbox"]["ros__parameters"]
+    assert slam["scan_topic"] == "/scan_filtered"
+    assert slam["solver_plugin"] == "x"  # other defaults kept
+    assert slam["max_laser_range"] == 3.5 and slam["mode"] == "mapping"
+
+
+def test_no_slam_section_by_default():
+    p = _patched()
+    assert "slam_toolbox" not in p
+
+
 def test_initial_pose_sets_amcl():
     from mobile_manipulation.nav2_params import patch_nav2_params
     params = {"amcl": {"ros__parameters": {"set_initial_pose": False}}}
