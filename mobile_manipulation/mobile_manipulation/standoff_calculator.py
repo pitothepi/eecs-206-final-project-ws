@@ -50,7 +50,7 @@ class StandoffCalculator:
     """TF lookups + standoff math. Holds no ROS entities of its own."""
 
     def __init__(self, node: Node, tf_buffer: Buffer, map_frame: str = "map",
-                 robot_frame: str = "base_footprint", d_standoff: float = 0.35,
+                 robot_frame: str = "base_footprint", d_standoff: float = 0.40,
                  arm_on_back: bool = False):
         self._node = node
         self._tf = tf_buffer
@@ -116,7 +116,7 @@ class StandoffCalculatorNode(Node):
         self._calc = StandoffCalculator(
             self, self._tf_buffer, self.map_frame,
             p("robot_frame", "base_footprint").value,
-            p("d_standoff", 0.35).value, p("arm_on_back", False).value)
+            p("d_standoff", 0.40).value, p("arm_on_back", False).value)
         self._locator = BlockLocator(self, self._tf_buffer, self.target_frame,
                                      float(p("target_max_age_sec", 1.0).value))
 
