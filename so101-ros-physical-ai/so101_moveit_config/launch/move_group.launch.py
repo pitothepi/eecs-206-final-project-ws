@@ -6,6 +6,37 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
 
+# The config files use the MoveIt >= 2.6 (Jazzy) pipeline format: planning_plugins,
+# request_adapters and response_adapters as lists, default_planning_request_adapters/*
+# names. Humble's MoveIt 2.5 wants planning_plugin and request_adapters as single
+# strings, under default_planner_request_adapters/*, and has no response adapters
+# (time parameterization is a request adapter there; move_group validates and
+# publishes the path itself).
+_HUMBLE_REQUEST_ADAPTER = {
+    "default_planning_request_adapters/ResolveConstraintFrames":
+        "default_planner_request_adapters/ResolveConstraintFrames",
+    "default_planning_request_adapters/ValidateWorkspaceBounds":
+        "default_planner_request_adapters/FixWorkspaceBounds",
+    "default_planning_request_adapters/CheckStartStateBounds":
+        "default_planner_request_adapters/FixStartStateBounds",
+    "default_planning_request_adapters/CheckStartStateCollision":
+        "default_planner_request_adapters/FixStartStateCollision",
+}
+_TIME_PARAM = "default_planning_response_adapters/AddTimeOptimalParameterization"
+
+
+def _to_humble_pipelines(pipelines):
+    for name in pipelines.get("planning_pipelines", []):
+        cfg = pipelines.get(name)
+        if not isinstance(cfg, dict) or "planning_plugins" not in cfg:
+            continue
+        cfg["planning_plugin"] = cfg.pop("planning_plugins")[0]
+        adapters = [_HUMBLE_REQUEST_ADAPTER[a] for a in cfg.get("request_adapters", [])
+                    if a in _HUMBLE_REQUEST_ADAPTER]
+        if _TIME_PARAM in cfg.pop("response_adapters", []):
+            adapters.insert(0, "default_planner_request_adapters/AddTimeOptimalParameterization")
+        cfg["request_adapters"] = " ".join(adapters)
+
 
 def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
@@ -40,6 +71,8 @@ def generate_launch_description():
         )
         .to_moveit_configs()
     )
+    if os.environ.get("ROS_DISTRO") == "humble":
+        _to_humble_pipelines(moveit_config.planning_pipelines)
 
     # Run in root namespace (MoveIt + namespaces is buggy, all reference
     # projects do this).  Remap joint_states so move_group finds the
