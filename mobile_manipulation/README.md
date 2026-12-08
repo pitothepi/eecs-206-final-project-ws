@@ -79,11 +79,21 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | `deliver_xy_tolerance` | `pipeline.yaml` | Default 0.35 m. The drop-off goal counts as reached (and Nav2 is cancelled) once the robot is this close, heading ignored. 0 = Nav2's own tolerances. |
 | `drop_at_start`, `drop_pose`, `place_xy` | `pipeline.yaml` | `drop_at_start: true` (default) drops off at the pose where the mission started; a `drop_pose:=[x, y, yaw]` launch arg overrides it. Otherwise click `drop_pose` on the map in RViz. |
 | LiDAR filter angles | `config/laser_filter.yaml` | Only if the arm or platform shows up in `/scan`. |
+| `trailer_pose`, `body_boxes` | `pipeline.yaml` | Obstacles in the arm's MoveIt world, along with the floor. `trailer_pose` places `meshes/trailer.stl` (from `Trailer.step`) in the arm base frame; the default is from the CAD, with the arm base in its pocket. Check both in RViz with `arm_scene.launch.py`. |
+| `plan_paths`, `planning_time_sec` | `pipeline.yaml` | With `plan_paths` on (the default), every arm move is collision-checked. The straight joint move is used if it's clear; otherwise OMPL plans a path around obstacles. If there is no collision-free path, the arm doesn't move, and the log says `no collision-free path`. |
 
 ### Where this differs from the lab 5 (UR7e) spec
 - The IK link is `gripper_frame_link`, not `wrist_3_link`, and `gripper_length` is 0. The SO-101 tip is already at the fingertips.
 - `table_clearance` defaults to −0.01 (the spec says +0.02 m). The target is a ball, so the jaws should close just below its center (its widest part), not above it. A floor clamp, `min_floor_clearance`, protects the wrist instead.
 - The block TF is dynamic, not static, because the block moves relative to the camera.
+
+## Arm collision world (RViz preview)
+`so101_arm_planner` adds the floor, the trailer and any `body_boxes` to MoveIt's planning scene. Every arm move is checked against them and against the arm itself, including the wrist camera. `moveit_rviz.launch.py` only shows the scene while the planner is running. To see it without the mission:
+```bash
+ros2 launch mobile_manipulation arm_scene.launch.py            # arm on the robot (floor 11.6 mm below the arm base)
+ros2 launch mobile_manipulation arm_scene.launch.py floor_z:=0.0   # arm on a bench
+```
+In RViz, MotionPlanning > Scene Geometry shows the floor and trailer, and RobotModel > Collision Enabled shows the arm's collision boxes. The planner only moves the arm when one of its services is called. Don't run this together with `mission.launch.py`.
 
 ## LiDAR filter
 On by default, and run **on the laptop** by `mission.launch.py` (the Pi only runs the stock TB3 stack): `laser_filters` reads `/scan`, hides the window in `config/laser_filter.yaml` (behind the robot, where the arm is), and publishes `/scan_filtered`, which Nav2 uses. Turn it off with `use_scan_filter:=false`.
