@@ -40,7 +40,8 @@
       <parent link="gripper_link"/>
       <child link="moving_jaw_so101_v1_link"/>
       <axis xyz="0 0 1"/>
-      <limit effort="10" velocity="10" lower="-0.81" upper="1.74533"/>
+      <!-- lower: fingertips touch at -0.917 on our follower (measured 2026-12-08) -->
+      <limit effort="10" velocity="10" lower="-1.0" upper="1.74533"/>
     </joint>
 
     <!-- follower-only motor6 transmission (optional) -->
