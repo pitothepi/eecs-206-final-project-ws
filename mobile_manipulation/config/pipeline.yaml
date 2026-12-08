@@ -45,6 +45,10 @@ state_machine:
     turn_max_angular: 0.5                 # rad/s (lab 8 MAX_ANGULAR is 2.0)
     turn_min_angular: 0.15                # TUNE: lowest speed that still turns
     turn_tolerance: 0.05                  # rad: also skips a "face block" spin smaller than this
+    # Nav2 Spin aborts ("Collision Ahead") if anything in the local costmap is inside
+    # the footprint's turning circle (~0.38 m: the arm platform sticks out the back).
+    face_tolerance: 0.26                  # rad (15 deg): a Spin that stopped this close is OK
+    face_retries: 1                       # else retry the Spin from where it stopped
 
     # Approach (all Nav2): 1) NavigateToPose to a staging pose staging_distance
     # from the block, facing it; 2) Nav2 Spin so the arm side points at the block
