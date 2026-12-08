@@ -101,17 +101,23 @@ def solve_standoff(block_xy, robot_xy, p_des):
     return (x, y, yaw)
 
 
-def top_down_quat(target_xy, base_rotvec=(0.0, math.pi, 0.0)):
+def top_down_quat(target_xy, base_rotvec=(0.0, math.pi, 0.0), tilt=0.0):
     """Orientation for a top-down grasp at ``target_xy`` (arm base frame).
 
     The SO-101 is 5-DOF, so the tool yaw is tied to the pan angle. We take the
     repo's "Down" orientation (rotvec [0, pi, 0] in so101_planned_control_node)
     and rotate it about base +z by the pan angle atan2(y, x).
+
+    tilt (rad) leans the approach axis (tool z) outward, away from the arm base,
+    in the vertical plane through the target: tool z = (sin tilt * radial,
+    -cos tilt). Straight down is out of reach past ~0.3 m; a tilted grasp
+    reaches further.
     """
     phi = math.atan2(float(target_xy[1]), float(target_xy[0]))
     q_pan = yaw_to_quat(phi)
+    q_tilt = rotvec_to_quat((0.0, -float(tilt), 0.0))
     q_down = rotvec_to_quat(base_rotvec)
-    return quat_multiply(q_pan, q_down)
+    return quat_multiply(quat_multiply(q_pan, q_tilt), q_down)
 
 
 def grasp_targets(block_xyz, floor_z, pregrasp_height, grasp_z_offset,

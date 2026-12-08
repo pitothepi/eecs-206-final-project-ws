@@ -11,7 +11,7 @@ SO-101's real names:
                                                   driving /follower/gripper_controller/gripper_cmd
 
 Heights of the IK link (geometry.wrist_z_targets):
-    z_pregrasp = z_object + gripper_length + pre_grasp_clearance   (0.10 m)
+    z_pregrasp = z_object + gripper_length + pre_grasp_clearance   (0.05 m)
     z_grasp    = z_object + gripper_length + table_clearance
 and z_grasp is never lower than floor + gripper_length + min_floor_clearance,
 so the wrist can't be driven into the floor/table by a bad detection.
@@ -97,10 +97,14 @@ class So101ArmPlanner(Node):
         self.gripper_joint = p("gripper_joint", "gripper").value
 
         self.gripper_length = float(p("gripper_length", 0.0).value)
-        self.pre_grasp_clearance = float(p("pre_grasp_clearance", 0.10).value)
+        self.pre_grasp_clearance = float(p("pre_grasp_clearance", 0.05).value)
         self.table_clearance = float(p("table_clearance", -0.01).value)
         self.min_floor_clearance = float(p("min_floor_clearance", 0.01).value)
         self.grasp_base_rotvec = list(p("grasp_base_rotvec", [0.0, math.pi, 0.0]).value)
+        # Grasp/place approach tilts to try, in order (deg from straight down,
+        # leaning outward). Straight down only reaches ~0.3 m from the arm base.
+        self.grasp_tilts = [math.radians(float(t)) for t in
+                            p("grasp_tilts_deg", [0.0, 15.0, 30.0, 45.0]).value]
         self.place_xy = list(p("place_xy", [0.22, 0.0]).value)
         self.block_height = float(p("block_height", 0.065).value)  # ball diameter
         self.place_clearance = float(p("place_clearance", 0.01).value)
@@ -210,8 +214,10 @@ class So101ArmPlanner(Node):
         return ok, (msg if ok else f"failed: {msg}")
 
     # -------------------------------------------------------------------- IK
-    def compute_ik(self, xyz, quat, seed: Optional[List[float]] = None) -> Optional[List[float]]:
-        """IK for ik_link at xyz/quat (arm_base_frame). Returns arm joint values or None."""
+    def compute_ik(self, xyz, quat, seed: Optional[List[float]] = None,
+                   quiet: bool = False) -> Optional[List[float]]:
+        """IK for ik_link at xyz/quat (arm_base_frame). Returns arm joint values or None.
+        quiet: don't log an unreachable pose as an error (caller tries alternatives)."""
         if not self._ik_cli.wait_for_service(timeout_sec=5.0):
             self.get_logger().error("/compute_ik unavailable (is move_group running?)")
             return None
@@ -243,7 +249,7 @@ class So101ArmPlanner(Node):
             self.get_logger().error("/compute_ik timed out")
             return None
         if res.error_code.val != MoveItErrorCodes.SUCCESS:
-            self.get_logger().error(
+            (self.get_logger().info if quiet else self.get_logger().error)(
                 f"IK failed (code {res.error_code.val}) for ({xyz[0]:.3f}, {xyz[1]:.3f}, "
                 f"{xyz[2]:.3f}): unreachable, or orientation impossible for the 5-DOF arm")
             return None
@@ -269,15 +275,31 @@ class So101ArmPlanner(Node):
         z_pre, z_grasp = wrist_z_targets(block[2], self.gripper_length, self.pre_grasp_clearance,
                                          self.table_clearance, self._floor_z(),
                                          self.min_floor_clearance)
-        quat = top_down_quat(block[:2], self.grasp_base_rotvec)
-        pre = self.compute_ik((block[0], block[1], z_pre), quat)
-        grasp = self.compute_ik((block[0], block[1], z_grasp), quat, seed=pre) if pre else None
-        if pre is None or grasp is None:
+        found = self._tilted_ik(block[:2], z_pre, z_grasp)
+        if found is None:
             self._pregrasp = self._grasp = None
-            return False, "IK failed (see log); re-park closer or adjust p_des"
-        self._pregrasp, self._grasp = pre, grasp
+            r = math.hypot(block[0], block[1])
+            return False, (f"IK failed at every tilt (block {r:.2f} m from the arm base); "
+                           f"re-park closer or allow more tilt (grasp_tilts_deg)")
+        self._pregrasp, self._grasp, tilt = found
         return True, (f"block ({block[0]:.3f}, {block[1]:.3f}, {block[2]:.3f}); "
-                      f"z_pre {z_pre:.3f}, z_grasp {z_grasp:.3f}")
+                      f"z_pre {z_pre:.3f}, z_grasp {z_grasp:.3f}, tilt {math.degrees(tilt):.0f} deg")
+
+    def _tilted_ik(self, xy, z_pre, z_low):
+        """Pre-grasp and low IK at xy, trying grasp_tilts in order (both at the same
+        tilt). Returns (pre, low, tilt) or None."""
+        for tilt in self.grasp_tilts:
+            quat = top_down_quat(xy, self.grasp_base_rotvec, tilt)
+            pre = self.compute_ik((xy[0], xy[1], z_pre), quat, quiet=True)
+            low = self.compute_ik((xy[0], xy[1], z_low), quat, seed=pre, quiet=True) \
+                if pre else None
+            if pre is not None and low is not None:
+                self.get_logger().info(f"IK ok at tilt {math.degrees(tilt):.0f} deg")
+                return pre, low, tilt
+        self.get_logger().error(
+            f"IK failed for ({xy[0]:.3f}, {xy[1]:.3f}) z {z_pre:.3f}/{z_low:.3f} at tilts "
+            f"{[round(math.degrees(t)) for t in self.grasp_tilts]} deg")
+        return None
 
     # ------------------------------------------------------------- execution
     def execute(self, positions: List[float], duration: float = 0.0) -> bool:
@@ -332,12 +354,10 @@ class So101ArmPlanner(Node):
     def _place(self):
         z = self._floor_z() + self.block_height / 2.0 + self.place_clearance
         z_pre, z_place = wrist_z_targets(z, self.gripper_length, self.pre_grasp_clearance, 0.0)
-        quat = top_down_quat(self.place_xy, self.grasp_base_rotvec)
-        pre = self.compute_ik((self.place_xy[0], self.place_xy[1], z_pre), quat)
-        place = self.compute_ik((self.place_xy[0], self.place_xy[1], z_place), quat, seed=pre) \
-            if pre else None
-        if pre is None or place is None:
+        found = self._tilted_ik(self.place_xy, z_pre, z_place)
+        if found is None:
             return False, "place IK failed; adjust place_xy"
+        pre, place, _ = found
         ok = self.execute(pre) and self.execute(place)
         return self._result(ok, "at place pose (now open the gripper)")
 

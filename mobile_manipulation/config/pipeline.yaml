@@ -77,11 +77,12 @@ so101_arm_planner:
     # z_pregrasp = z_obj + gripper_length + pre_grasp_clearance
     # z_grasp    = z_obj + gripper_length + table_clearance  (>= floor + min_floor_clearance)
     gripper_length: 0.0                   # 0: ik_link is at the fingertips
-    pre_grasp_clearance: 0.10
+    pre_grasp_clearance: 0.05             # m above the grasp; 0.10 is out of reach top-down
     table_clearance: -0.01                # TUNE: z_obj is the ball CENTER; tips 1 cm below
                                           # the equator so the jaws close on the widest part
     min_floor_clearance: 0.01
     grasp_base_rotvec: [0.0, 3.14159, 0.0]  # top-down ("Down" from so101_planned_control_node)
+    grasp_tilts_deg: [0.0, 15.0, 30.0, 45.0]  # tried in order, leaning outward; reach grows with tilt
 
     place_xy: [0.22, 0.0]                 # in arm_base_frame   TUNE
     place_clearance: 0.01
