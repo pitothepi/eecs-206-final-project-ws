@@ -523,20 +523,29 @@ class CameraIntrinsicCalibrationNode(Node):
         )
 
     def _run_calibration(self, all_corners, all_ids):
-        err, K, D, rvecs, tvecs = aruco.calibrateCameraCharuco(
-            charucoCorners=all_corners,
-            charucoIds=all_ids,
-            board=self.board,
-            imageSize=self.image_size,
-            cameraMatrix=None,
-            distCoeffs=None,
-            flags=0,
-        )
         board_obj = (
             self.board.getChessboardCorners()
             if _CV_NEW_API
             else np.asarray(self.board.chessboardCorners)
         )
+        if hasattr(aruco, "calibrateCameraCharuco"):
+            err, K, D, rvecs, tvecs = aruco.calibrateCameraCharuco(
+                charucoCorners=all_corners,
+                charucoIds=all_ids,
+                board=self.board,
+                imageSize=self.image_size,
+                cameraMatrix=None,
+                distCoeffs=None,
+                flags=0,
+            )
+        else:
+            # OpenCV >= 4.7 dropped aruco.calibrateCameraCharuco. It was a wrapper:
+            # look up each ChArUco corner's board position, then cv2.calibrateCamera.
+            obj_pts = [board_obj[ids.ravel()].astype(np.float32).reshape(-1, 1, 3)
+                       for ids in all_ids]
+            img_pts = [c.astype(np.float32).reshape(-1, 1, 2) for c in all_corners]
+            err, K, D, rvecs, tvecs = cv2.calibrateCamera(
+                obj_pts, img_pts, self.image_size, None, None, flags=0)
         view_errors = []
         for corners, ids, rvec, tvec in zip(all_corners, all_ids, rvecs, tvecs):
             obj = board_obj[ids.ravel()]
