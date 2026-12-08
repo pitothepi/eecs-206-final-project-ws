@@ -186,7 +186,7 @@ def generate_launch_description():
         ("arm_on_back", "", "true for a back-mounted arm (empty = pipeline.yaml)"),
         ("initial_pose", "", "[x, y, yaw]: AMCL starts here (taped start spot / Gazebo)"),
         ("nav2_params", "", "base Nav2 params (default: TB3 burger.yaml)"),
-        ("footprint", "[[0.12, 0.13], [0.12, -0.13], [-0.40, -0.13], [-0.40, 0.13]]",
+        ("footprint", "[[0.110344, 0.121015], [0.110344, -0.120019], [-0.365080, -0.120019], [-0.365080, 0.121015]]",
          "TUNE: TB3 + caster platform + tucked arm, in base_footprint (m); "
          "default = arm on the back (front mount: [[0.40, 0.13], [0.40, -0.13], "
          "[-0.12, -0.13], [-0.12, 0.13]])"),
