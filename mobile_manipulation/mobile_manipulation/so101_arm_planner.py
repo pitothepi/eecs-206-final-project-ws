@@ -113,9 +113,10 @@ class So101ArmPlanner(Node):
         # the moving jaw on the far side, useless on a tilted approach. 180 would put
         # it straight toward the robot but needs wrist_roll ~180, past its ~+-160 deg
         # limit; +-155 gets within ~25 deg of that (the fixed jaw is the backstop on
-        # the far side). +-90: jaws close sideways.
+        # the far side). -135/-125: partway, keeps the wrist camera off the floor at
+        # ~0.40 m reach. +-90: jaws close sideways.
         self.grasp_rolls = [math.radians(float(r)) for r in
-                            p("grasp_rolls_deg", [-155.0, 155.0, 90.0, -90.0]).value]
+                            p("grasp_rolls_deg", [-155.0, 155.0, -135.0, -125.0, 90.0, -90.0]).value]
         self.place_xy = list(p("place_xy", [0.22, 0.0]).value)
         self.block_height = float(p("block_height", 0.065).value)  # ball diameter
         self.place_clearance = float(p("place_clearance", 0.01).value)

@@ -93,8 +93,9 @@ so101_arm_planner:
     grasp_base_rotvec: [0.0, 3.14159, 0.0]  # top-down ("Down" from so101_planned_control_node)
     grasp_tilts_deg: [15.0, 30.0, 45.0, 0.0]  # tried in order, leaning outward; 15 first: the moving
                                           # jaw scoops; reach grows with tilt (0 reaches least)
-    grasp_rolls_deg: [-155.0, 155.0, 90.0, -90.0]  # per tilt: moving jaw ~toward the robot
-                                          # (180 is past the wrist_roll limit), then from the sides
+    grasp_rolls_deg: [-155.0, 155.0, -135.0, -125.0, 90.0, -90.0]  # per tilt: moving jaw ~toward
+                                          # the robot (180 is past the wrist_roll limit); -135/-125
+                                          # keep the camera off the floor at ~0.40 m; then the sides
 
     place_xy: [0.22, 0.0]                 # in arm_base_frame   TUNE
     place_clearance: 0.01
