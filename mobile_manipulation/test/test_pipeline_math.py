@@ -80,7 +80,7 @@ def test_search_plan_full_covers_a_circle():
     plan = search_plan(5, use_arm=True, use_base=True)
     assert plan[:2] == [["scan_left"], ["scan_right"]]
     assert sum(a.count("turn") for a in plan) == 5
-    assert plan[2] == ["scan_pose", "turn"]
+    assert plan[2] == ["search_pose", "turn"]
     assert len(plan) == 2 + 5 * 3
 
 

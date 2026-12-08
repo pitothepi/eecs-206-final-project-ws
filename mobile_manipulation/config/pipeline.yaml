@@ -87,8 +87,15 @@ so101_arm_planner:
     place_clearance: 0.01
     block_height: 0.065                   # ball diameter (mission.launch object_diameter overrides)
 
-    scan_joints: [0.0, -1.0, 0.6, 1.2, 0.0]     # TUNE: camera looks down past the gripper
-    search_pan_offset: 0.6                # rad: scan_left / scan_right pan the scan pose
+    scan_joints: [0.0, -1.0, 0.6, 1.2, 0.0]     # close-up before grasping: camera looks
+                                                # down past the gripper (~0.23 m up, 46 deg down)
+    # Search pose (initial look, scan_left / scan_right, after each base turn): camera
+    # level, ~0.30 m above the floor, looking straight back; arm stays inside the
+    # footprint. Pan -0.43 cancels the wrist camera's sideways mount angle (pan 0
+    # looks ~25 deg off-axis). Level means the floor closer than ~0.7 m is below the
+    # image; the close-up scan_joints view covers that range before grasping.
+    search_joints: [-0.43, -0.97, 0.45, 0.50, 0.0]
+    search_pan_offset: 0.6                # rad: scan_left / scan_right pan the search pose
     tuck_joints: [0.0, -1.57, 1.57, 0.75, 0.0]  # SRDF "rest"; TUNE: stay below the LiDAR
 
     gripper_open: 1.5                     # SRDF "open"; TUNE: jaws must clear a 6.5 cm ball
