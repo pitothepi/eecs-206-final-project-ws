@@ -67,7 +67,7 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | `search_pan_offset`, `search_turn_rad` | `pipeline.yaml` | The camera views should overlap a little: pan the arm by hand and watch the debug image. |
 | `turn_min_angular` | `pipeline.yaml` | The lowest `/cmd_vel` turn rate at which the robot still actually turns. |
 | `tuck_joints` | `pipeline.yaml` | The arm must stay below the LiDAR (about 0.17 m). Otherwise use the LiDAR filter. |
-| `object_diameter` | `mission.launch.py` arg | The ball's diameter (default 0.065). It sets the vision floor plane, the grasp height and the place height. |
+| `object_diameter` | `mission.launch.py` arg | The target's height (default 0.10, the plushie's estimated size; confirm with a ruler). It sets the vision floor plane, the grasp height and the place height. |
 | `table_clearance`, `pre_grasp_clearance` | `pipeline.yaml` | `z_obj` is the ball's center. The default −0.01 puts the fingertips just below the widest part. The IK link is at the fingertips (`gripper_length: 0`). |
 | `gripper_open` | `pipeline.yaml` | The jaws must open wider than the ball (default 1.5, the SRDF "open"). |
 | `vision_max_range` | `mission.launch.py` arg | How far away the ball can be detected (default 2.5 m; the vision team's own default is 1.5). Lower it if far-away yellow things cause false detections. |

@@ -217,7 +217,8 @@ def generate_launch_description():
         ("scan_filter_config", "", "laser_filters params (default: config/laser_filter.yaml)"),
         ("scan_topic", "", "Nav2 scan topic (empty: scan_filtered if use_scan_filter else scan)"),
         ("vision_target_frame", "base_footprint", "floor-plane frame for block_pose_node"),
-        ("object_diameter", "0.065", "target ball diameter (m); tennis-ball size"),
+        ("object_diameter", "0.10", "target height (m), plushie ~10 cm (UNMEASURED, confirm); "
+         "floor plane for vision at half of it, and grasp/place heights"),
         ("detector", "hsv", "hsv (block_pose_node) | yolo (yolo_world_node, needs ultralytics)"),
         ("yolo_target", "", "YOLO-World text prompt, e.g. 'yellow plush toy' (empty = yolo_world.yaml)"),
         ("yolo_model", "~/models/yolov8s-worldv2.pt", "YOLO-World weights (downloaded here if missing)"),
