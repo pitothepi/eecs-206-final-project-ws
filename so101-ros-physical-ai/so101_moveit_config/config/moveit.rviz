@@ -1,12 +1,12 @@
 Panels:
   - Class: rviz_common/Displays
-    Help Height: 70
+    Help Height: 86
     Name: Displays
     Property Tree Widget:
       Expanded:
         - /MotionPlanning1
       Splitter Ratio: 0.5
-    Tree Height: 172
+    Tree Height: 173
   - Class: rviz_common/Help
     Name: Help
   - Class: rviz_common/Views
@@ -195,6 +195,69 @@ Visualization Manager:
         Show Robot Visual: true
       Value: true
       Velocity_Scaling_Factor: 0.5
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Max Value: 1
+      Median window: 5
+      Min Value: 0
+      Name: Image
+      Normalize Range: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /block_detector/debug_image
+      Value: true
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Frame Timeout: 15
+      Frames:
+        All Enabled: true
+        base_link:
+          Value: true
+        block:
+          Value: true
+        gripper_frame_link:
+          Value: true
+        gripper_link:
+          Value: true
+        lower_arm_link:
+          Value: true
+        moving_jaw_so101_v1_link:
+          Value: true
+        shoulder_link:
+          Value: true
+        upper_arm_link:
+          Value: true
+        wrist_camera_link:
+          Value: true
+        wrist_camera_optical_frame:
+          Value: true
+        wrist_link:
+          Value: true
+      Marker Scale: 1
+      Name: TF
+      Show Arrows: true
+      Show Axes: true
+      Show Names: false
+      Tree:
+        base_link:
+          shoulder_link:
+            upper_arm_link:
+              lower_arm_link:
+                wrist_link:
+                  gripper_link:
+                    gripper_frame_link:
+                      {}
+                    moving_jaw_so101_v1_link:
+                      {}
+                    wrist_camera_link:
+                      wrist_camera_optical_frame:
+                        block:
+                          {}
+      Update Interval: 0
+      Value: true
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
@@ -228,26 +291,28 @@ Visualization Manager:
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Pitch: 0.30500033497810364
+      Pitch: 0.09979666769504547
       Target Frame: base_link
       Value: Orbit (rviz_default_plugins)
-      Yaw: 5.260187149047852
+      Yaw: 2.6851842403411865
     Saved: ~
 Window Geometry:
   Displays:
     collapsed: false
-  Height: 1011
+  Height: 1345
   Help:
     collapsed: false
   Hide Left Dock: false
   Hide Right Dock: false
+  Image:
+    collapsed: false
   MotionPlanning:
     collapsed: false
   MotionPlanning - Trajectory Slider:
     collapsed: false
-  QMainWindow State: 000000ff00000000fd0000000100000000000002b400000399fc0200000005fb00000044004d006f00740069006f006e0050006c0061006e006e0069006e00670020002d0020005400720061006a006500630074006f0072007900200053006c00690064006500720000000000ffffffff0000004100fffffffb000000100044006900730070006c006100790073010000003d0000012f000000c900fffffffb0000001c004d006f00740069006f006e0050006c0061006e006e0069006e00670100000172000001a20000017d00fffffffb0000000800480065006c0070000000029a0000006e0000006e00fffffffb0000000a00560069006500770073010000031a000000bc000000a400ffffff000004840000039900000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  QMainWindow State: 000000ff00000000fd0000000100000000000002b4000004dffc0200000006fb00000044004d006f00740069006f006e0050006c0061006e006e0069006e00670020002d0020005400720061006a006500630074006f0072007900200053006c00690064006500720000000000ffffffff0000004700fffffffb000000100044006900730070006c006100790073010000004400000144000000ed00fffffffb0000001c004d006f00740069006f006e0050006c0061006e006e0069006e0067010000018f0000024c000001ae00fffffffb0000000800480065006c0070000000029a0000006e0000008200fffffffb0000000a0056006900650077007301000003e2000000fe000000ba00fffffffb0000000a0049006d00610067006501000004e70000003c0000002c00ffffff00000745000004df00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
   Views:
     collapsed: false
-  Width: 1854
-  X: 66
-  Y: 32
+  Width: 2560
+  X: 0
+  Y: 28
