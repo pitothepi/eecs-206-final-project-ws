@@ -25,7 +25,7 @@ state_machine:
     deliver_xy_tolerance: 0.35
     return_home: true
     nav_timeout_sec: 120.0
-    arm_step_timeout_sec: 30.0
+    arm_step_timeout_sec: 90.0          # permits planning + supervised Cartesian execution
     nav_only_dwell_sec: 3.0               # nav_only: "pretend grasp" pause
 
     # Block detection in map: average this many fresh TF samples.
@@ -57,7 +57,14 @@ state_machine:
     # Grasp check: gripper joint after closing. Empty jaw closes past this.   TUNE
     verify_grasp: true
     object_diameter: 0.065                # RViz marker size (mission.launch overrides)
-    gripper_empty_threshold: -0.6
+    gripper_empty_threshold: -0.6         # provisional; calibrate on the real target
+    grasp_reacquire_sides: true           # center first; left/right only for localization failure
+    stop_before_grasp: false              # true: full-mode search + approach test, then stop
+    grasp_max_attempts: 3                # includes the first attempt
+    grasp_verify_samples: 5
+    grasp_verify_duration_sec: 0.5
+    grasp_verify_timeout_sec: 1.5
+    grasp_feedback_max_age_sec: 0.5
 
 so101_arm_planner:
   ros__parameters:
@@ -92,3 +99,13 @@ so101_arm_planner:
     move_duration_sec: 3.0                # every arm move; raise for first tests
     ik_timeout_sec: 1.0
     avoid_collisions: true
+    # Experimental Cartesian grasp/place path. A partial plan is rejected, never
+    # automatically replaced by a joint-space path. Turn off only for a supervised
+    # comparison with the original approach.
+    use_cartesian_grasp: true
+    cartesian_step_m: 0.01
+    cartesian_max_joint_step_rad: 0.35
+    cartesian_start_tolerance_rad: 0.05
+    cartesian_velocity_scale: 0.15
+    cartesian_acceleration_scale: 0.15
+    cartesian_max_duration_sec: 20.0
