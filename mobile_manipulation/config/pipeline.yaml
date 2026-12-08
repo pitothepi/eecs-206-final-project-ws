@@ -77,12 +77,13 @@ so101_arm_planner:
     # z_pregrasp = z_obj + gripper_length + pre_grasp_clearance
     # z_grasp    = z_obj + gripper_length + table_clearance  (>= floor + min_floor_clearance)
     gripper_length: 0.0                   # 0: ik_link is at the fingertips
-    pre_grasp_clearance: 0.05             # m above the grasp; 0.10 is out of reach top-down
-    table_clearance: -0.01                # TUNE: z_obj is the ball CENTER; tips 1 cm below
+    pre_grasp_clearance: 0.05             # m above the plush CENTER (~its top); 0.10 is out of reach
+    table_clearance: -0.025               # TUNE: z_obj is the plush CENTER; stab 2.5 cm below it
                                           # the equator so the jaws close on the widest part
     min_floor_clearance: 0.01
     grasp_base_rotvec: [0.0, 3.14159, 0.0]  # top-down ("Down" from so101_planned_control_node)
-    grasp_tilts_deg: [0.0, 15.0, 30.0, 45.0]  # tried in order, leaning outward; reach grows with tilt
+    grasp_tilts_deg: [15.0, 30.0, 45.0, 0.0]  # tried in order, leaning outward; 15 first: the moving
+                                          # jaw scoops; reach grows with tilt (0 reaches least)
     grasp_rolls_deg: [-155.0, 155.0, 90.0, -90.0]  # per tilt: moving jaw ~toward the robot
                                           # (180 is past the wrist_roll limit), then from the sides
 
