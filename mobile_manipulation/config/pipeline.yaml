@@ -15,7 +15,7 @@ state_machine:
 
     # Park this far from the block, facing it (on the robot->block line).   TUNE
     # = distance from base_footprint to where the arm grasps best on the floor.
-    d_standoff: 0.40                      # m, base_footprint to block; clears the arm trailer
+    d_standoff: 0.35                      # m, base_footprint to block; clears the arm trailer
     arm_on_back: true                     # arm is on the back: park facing away. false = front mount
 
     drop_at_start: true                   # drop off where the mission started (ignores drop_pose)
@@ -73,6 +73,13 @@ so101_arm_planner:
     arm_base_frame: follower/base_link    # TF name on the TurtleBot; base_link on the bench
     floor_frame: base_footprint           # "" on the bench -> bench_floor_z
     bench_floor_z: 0.0
+    # MoveIt world for IK collision checks (arm, gripper and wrist camera stay clear):
+    add_floor: true
+    floor_padding: -0.005                 # m: floor modeled this far above (+) / below (-) the real one;
+                                          # the arm base mesh dips 2.4 mm below its origin (bench: floor = 0)
+    # Robot body / trailer boxes, 6 numbers each [cx, cy, cz, sx, sy, sz] in the arm base frame
+    # (x points away from the robot for the back mount). TUNE: measure; zero size = off.
+    body_boxes: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     block_frame: block
     joint_states_topic: /follower/joint_states
 

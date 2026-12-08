@@ -52,6 +52,13 @@
                        parent:='gripper_link'
                        include_inertia:='false'">
 
+    <!-- Collision/visual boxes so MoveIt keeps the camera off the floor and the robot.
+         Hardware: TheRobotStudio SO-ARM100 "SO101_Wrist_Cam_Hex-Nut_Mount_32x32_UVC_Module"
+         (3D-printed bracket bolted to the wrist-roll part + 32x32 mm UVC board).
+         Head: board + lens + connector around the camera frame (x = optical axis),
+         a few mm of padding. Bracket: the strip from the board back to the gripper
+         body, fixed to the parent (it doesn't move with camera calibration).
+         Sized from the STL (66x43x35 mm) and photos, not registered to CAD: re-check. -->
     <link name="wrist_camera_link">
       <xacro:if value="${include_inertia}">
         <inertial>
@@ -59,12 +66,34 @@
           <inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/>
         </inertial>
       </xacro:if>
+      <visual>
+        <origin xyz="-0.007 0 0" rpy="0 0 0"/>
+        <geometry><box size="0.032 0.040 0.040"/></geometry>
+      </visual>
+      <collision>
+        <origin xyz="-0.007 0 0" rpy="0 0 0"/>
+        <geometry><box size="0.032 0.040 0.040"/></geometry>
+      </collision>
     </link>
 
     <joint name="wrist_camera_joint" type="fixed">
       <origin xyz="${xyz}" rpy="${rpy}"/>
       <parent link="${parent}"/>
       <child link="wrist_camera_link"/>
+    </joint>
+
+    <link name="wrist_camera_mount_link">
+      <visual>
+        <geometry><box size="0.040 0.040 0.034"/></geometry>
+      </visual>
+      <collision>
+        <geometry><box size="0.040 0.040 0.034"/></geometry>
+      </collision>
+    </link>
+    <joint name="wrist_camera_mount_joint" type="fixed">
+      <origin xyz="0.0 0.044 -0.006" rpy="0 0 0"/>
+      <parent link="${parent}"/>
+      <child link="wrist_camera_mount_link"/>
     </joint>
 
     <!-- Optical frame: rotated so Z=forward, X=right, Y=down (OpenCV/REP-103) -->
