@@ -67,6 +67,21 @@ def test_top_down_tilt_leans_outward():
                                        -math.cos(tilt)], abs=1e-9)
 
 
+def test_roll_turns_jaw_axis_about_approach():
+    xy = (0.3, 0.1)
+    phi = math.atan2(xy[1], xy[0])
+    inward = [-math.cos(phi), -math.sin(phi), 0.0]
+    for tilt in (0.0, math.radians(30)):
+        R0 = quat_to_matrix(top_down_quat(xy, tilt=tilt))
+        R = quat_to_matrix(top_down_quat(xy, tilt=tilt, roll=math.pi))
+        assert R[:, 2] == pytest.approx(R0[:, 2], abs=1e-9)          # same approach axis
+        assert R[:, 0] == pytest.approx(-R0[:, 0], abs=1e-9)         # jaw axis flipped
+        # roll pi: tool -x (the moving jaw's side) points back toward the arm base
+        assert float(np.dot(-R[:, 0], inward)) > 0.8
+        Rs = quat_to_matrix(top_down_quat(xy, tilt=tilt, roll=math.pi / 2))
+        assert abs(float(np.dot(Rs[:, 0], inward))) < 1e-9           # sideways
+
+
 def test_grasp_targets_respect_floor_clearance():
     pre, grasp, _ = grasp_targets(
         (0.2, 0.0, -0.10), floor_z=-0.10, pregrasp_height=0.08,

@@ -105,6 +105,13 @@ class So101ArmPlanner(Node):
         # leaning outward). Straight down only reaches ~0.3 m from the arm base.
         self.grasp_tilts = [math.radians(float(t)) for t in
                             p("grasp_tilts_deg", [0.0, 15.0, 30.0, 45.0]).value]
+        # Gripper rolls to try at each tilt (deg about the approach axis). 0 puts
+        # the moving jaw on the far side, useless on a tilted approach. 180 would put
+        # it straight toward the robot but needs wrist_roll ~180, past its ~+-160 deg
+        # limit; +-155 gets within ~25 deg of that (the fixed jaw is the backstop on
+        # the far side). +-90: jaws close sideways.
+        self.grasp_rolls = [math.radians(float(r)) for r in
+                            p("grasp_rolls_deg", [-155.0, 155.0, 90.0, -90.0]).value]
         self.place_xy = list(p("place_xy", [0.22, 0.0]).value)
         self.block_height = float(p("block_height", 0.065).value)  # ball diameter
         self.place_clearance = float(p("place_clearance", 0.01).value)
@@ -286,19 +293,23 @@ class So101ArmPlanner(Node):
                       f"z_pre {z_pre:.3f}, z_grasp {z_grasp:.3f}, tilt {math.degrees(tilt):.0f} deg")
 
     def _tilted_ik(self, xy, z_pre, z_low):
-        """Pre-grasp and low IK at xy, trying grasp_tilts in order (both at the same
-        tilt). Returns (pre, low, tilt) or None."""
+        """Pre-grasp and low IK at xy: each tilt in grasp_tilts (least first), each
+        roll in grasp_rolls; pre and low share the orientation.
+        Returns (pre, low, tilt) or None."""
         for tilt in self.grasp_tilts:
-            quat = top_down_quat(xy, self.grasp_base_rotvec, tilt)
-            pre = self.compute_ik((xy[0], xy[1], z_pre), quat, quiet=True)
-            low = self.compute_ik((xy[0], xy[1], z_low), quat, seed=pre, quiet=True) \
-                if pre else None
-            if pre is not None and low is not None:
-                self.get_logger().info(f"IK ok at tilt {math.degrees(tilt):.0f} deg")
-                return pre, low, tilt
+            for roll in self.grasp_rolls:
+                quat = top_down_quat(xy, self.grasp_base_rotvec, tilt, roll)
+                pre = self.compute_ik((xy[0], xy[1], z_pre), quat, quiet=True)
+                low = self.compute_ik((xy[0], xy[1], z_low), quat, seed=pre, quiet=True) \
+                    if pre else None
+                if pre is not None and low is not None:
+                    self.get_logger().info(f"IK ok at tilt {math.degrees(tilt):.0f} deg, "
+                                           f"roll {math.degrees(roll):.0f} deg")
+                    return pre, low, tilt
         self.get_logger().error(
             f"IK failed for ({xy[0]:.3f}, {xy[1]:.3f}) z {z_pre:.3f}/{z_low:.3f} at tilts "
-            f"{[round(math.degrees(t)) for t in self.grasp_tilts]} deg")
+            f"{[round(math.degrees(t)) for t in self.grasp_tilts]} deg x rolls "
+            f"{[round(math.degrees(r)) for r in self.grasp_rolls]} deg")
         return None
 
     # ------------------------------------------------------------- execution

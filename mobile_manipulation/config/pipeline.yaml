@@ -83,6 +83,8 @@ so101_arm_planner:
     min_floor_clearance: 0.01
     grasp_base_rotvec: [0.0, 3.14159, 0.0]  # top-down ("Down" from so101_planned_control_node)
     grasp_tilts_deg: [0.0, 15.0, 30.0, 45.0]  # tried in order, leaning outward; reach grows with tilt
+    grasp_rolls_deg: [-155.0, 155.0, 90.0, -90.0]  # per tilt: moving jaw ~toward the robot
+                                          # (180 is past the wrist_roll limit), then from the sides
 
     place_xy: [0.22, 0.0]                 # in arm_base_frame   TUNE
     place_clearance: 0.01

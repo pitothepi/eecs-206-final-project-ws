@@ -101,7 +101,7 @@ def solve_standoff(block_xy, robot_xy, p_des):
     return (x, y, yaw)
 
 
-def top_down_quat(target_xy, base_rotvec=(0.0, math.pi, 0.0), tilt=0.0):
+def top_down_quat(target_xy, base_rotvec=(0.0, math.pi, 0.0), tilt=0.0, roll=0.0):
     """Orientation for a top-down grasp at ``target_xy`` (arm base frame).
 
     The SO-101 is 5-DOF, so the tool yaw is tied to the pan angle. We take the
@@ -112,12 +112,19 @@ def top_down_quat(target_xy, base_rotvec=(0.0, math.pi, 0.0), tilt=0.0):
     in the vertical plane through the target: tool z = (sin tilt * radial,
     -cos tilt). Straight down is out of reach past ~0.3 m; a tilted grasp
     reaches further.
+
+    roll (rad) turns the gripper about its own approach axis (tool z). The jaws
+    close along tool x and the SO-101's moving jaw is on the tool's -x side. At
+    roll 0 tool +x points back toward the arm base, so the moving jaw is on the
+    far side; roll pi puts it on the near side (past the SO-101's wrist_roll
+    limit; ~+-155 deg is reachable), +-pi/2 on either side.
     """
     phi = math.atan2(float(target_xy[1]), float(target_xy[0]))
     q_pan = yaw_to_quat(phi)
     q_tilt = rotvec_to_quat((0.0, -float(tilt), 0.0))
     q_down = rotvec_to_quat(base_rotvec)
-    return quat_multiply(quat_multiply(q_pan, q_tilt), q_down)
+    q_roll = yaw_to_quat(float(roll))
+    return quat_multiply(quat_multiply(quat_multiply(q_pan, q_tilt), q_down), q_roll)
 
 
 def grasp_targets(block_xyz, floor_z, pregrasp_height, grasp_z_offset,
