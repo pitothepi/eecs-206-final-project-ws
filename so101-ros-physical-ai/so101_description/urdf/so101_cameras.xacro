@@ -52,13 +52,14 @@
                        parent:='gripper_link'
                        include_inertia:='false'">
 
-    <!-- Collision/visual boxes so MoveIt keeps the camera off the floor and the robot.
-         Hardware: TheRobotStudio SO-ARM100 "SO101_Wrist_Cam_Hex-Nut_Mount_32x32_UVC_Module"
-         (3D-printed bracket bolted to the wrist-roll part + 32x32 mm UVC board).
-         Head: board + lens + connector around the camera frame (x = optical axis),
-         a few mm of padding. Bracket: the strip from the board back to the gripper
-         body, fixed to the parent (it doesn't move with camera calibration).
-         Sized from the STL (66x43x35 mm) and photos, not registered to CAD: re-check. -->
+    <!-- Hardware: TheRobotStudio SO-ARM100 "SO101_Wrist_Cam_Hex-Nut_Mount_32x32_UVC_Module"
+         (3D-printed bracket bolted to the side of the gripper + 32x32 mm UVC board).
+         Visual: the bracket STL (meshes/so101_wrist_cam_mount.stl, upstream
+         SO-ARM101_camera_wrist_mount.stl, Apache-2.0) plus a board + lens on the camera frame.
+         Collision: padded boxes (head around the camera frame, x = optical axis; bracket
+         strip fixed to the parent). In RViz, RobotModel > Collision Enabled shows them.
+         Bracket placement: its camera window on the calibrated camera pose, its flange
+         against the gripper side (the CAD plate angle, 61 deg, agrees with the calibrated 65). -->
     <link name="wrist_camera_link">
       <xacro:if value="${include_inertia}">
         <inertial>
@@ -68,7 +69,13 @@
       </xacro:if>
       <visual>
         <origin xyz="-0.007 0 0" rpy="0 0 0"/>
-        <geometry><box size="0.032 0.040 0.040"/></geometry>
+        <geometry><box size="0.003 0.032 0.032"/></geometry>
+        <material name="wrist_cam_board"><color rgba="0.1 0.3 0.15 1.0"/></material>
+      </visual>
+      <visual>
+        <origin xyz="-0.002 0 0" rpy="0 ${pi/2} 0"/>
+        <geometry><cylinder radius="0.007" length="0.008"/></geometry>
+        <material name="wrist_cam_lens"><color rgba="0.05 0.05 0.05 1.0"/></material>
       </visual>
       <collision>
         <origin xyz="-0.007 0 0" rpy="0 0 0"/>
@@ -84,7 +91,13 @@
 
     <link name="wrist_camera_mount_link">
       <visual>
-        <geometry><box size="0.040 0.040 0.034"/></geometry>
+        <!-- STL is in mm; this places it in gripper_link at
+             xyz (-0.01483 0.02183 -0.03860) rpy (-pi/2 0 -pi/2). -->
+        <origin xyz="-0.01483 -0.02217 -0.03260" rpy="${-pi/2} 0 ${-pi/2}"/>
+        <geometry>
+          <mesh filename="package://so101_description/meshes/so101_wrist_cam_mount.stl" scale="0.001 0.001 0.001"/>
+        </geometry>
+        <material name="3d_printed"/>
       </visual>
       <collision>
         <geometry><box size="0.040 0.040 0.034"/></geometry>

@@ -36,6 +36,8 @@ Services (all std_srvs/Trigger):
 """
 
 import math
+import os
+import struct
 import threading
 from typing import Dict, List, Optional
 
@@ -44,8 +46,8 @@ from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration as DurationMsg
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import PoseStamped
-from moveit_msgs.msg import MoveItErrorCodes
-from moveit_msgs.srv import GetPositionIK
+from moveit_msgs.msg import Constraints, JointConstraint, MoveItErrorCodes
+from moveit_msgs.srv import GetMotionPlan, GetPositionIK, GetStateValidity
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -54,7 +56,8 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from moveit_msgs.msg import CollisionObject, PlanningScene
 from moveit_msgs.srv import ApplyPlanningScene
-from shape_msgs.msg import SolidPrimitive
+from shape_msgs.msg import Mesh, MeshTriangle, SolidPrimitive
+from geometry_msgs.msg import Point
 from geometry_msgs.msg import Pose
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
@@ -141,9 +144,31 @@ class So101ArmPlanner(Node):
         # gripper and wrist camera clear of them. The floor plane comes from
         # floor_frame / bench_floor_z. body_boxes: flat list, 6 numbers per box
         # [cx, cy, cz, sx, sy, sz] (m, arm base frame); zero-size boxes are ignored.
+        # Collision-checked arm motion. Each move: if the straight joint-space line
+        # from the current pose is collision-free (sampled every check_step rad,
+        # /check_state_validity), send it as before; otherwise plan with OMPL
+        # (/plan_kinematic_path) and send that trajectory. No path -> the move fails
+        # (never falls back to the unchecked straight move).
+        self.plan_paths = bool(p("plan_paths", True).value)
+        self.check_step = float(p("path_check_step_rad", 0.05).value)
+        self.planning_time = float(p("planning_time_sec", 5.0).value)
+        self.planning_attempts = int(p("planning_attempts", 3).value)
+        self.planner_id = p("planner_id", "RRTConnect").value
+        self.max_vel_scaling = float(p("max_velocity_scaling", 0.15).value)
         self.add_floor = bool(p("add_floor", True).value)
         self.floor_padding = float(p("floor_padding", -0.005).value)
         self.body_boxes = [float(v) for v in p("body_boxes", [0.0] * 6).value]
+        # Trailer plate (meshes/trailer.stl, from Trailer.step, mm, STEP frame) placed in
+        # the arm base frame by [x, y, z, yaw]. Default from the CAD: the SO-101 base
+        # screws into the plate's pocket (arm origin = STEP (0, 78) mm, arm +x = STEP -y,
+        # base bottom on the 2.4 mm-deep pocket floor). Triangles under the arm's own
+        # base (trailer_cutout: [xmin, xmax, ymax, zmax], arm frame) are dropped, or
+        # base_link would touch the trailer in every pose. "" = no trailer.
+        self.trailer_mesh = p("trailer_mesh", "").value
+        self.trailer_pose = [float(v) for v in p("trailer_pose", [0.078, 0.0, 0.0114, math.pi / 2]).value]
+        self.trailer_scale = float(p("trailer_scale", 0.001).value)
+        self.trailer_cutout = [float(v) for v in p("trailer_cutout", [-0.026, 0.069, 0.059, 0.012]).value]
+        self._trailer = self._load_trailer()
 
         cb = ReentrantCallbackGroup()
         self._tf_buffer = Buffer()
@@ -167,6 +192,10 @@ class So101ArmPlanner(Node):
 
         self._scene_cli = self.create_client(ApplyPlanningScene, "/apply_planning_scene",
                                              callback_group=cb)
+        self._valid_cli = self.create_client(GetStateValidity, "/check_state_validity",
+                                             callback_group=cb)
+        self._plan_cli = self.create_client(GetMotionPlan, "/plan_kinematic_path",
+                                            callback_group=cb)
         self._scene_done = False
         self._scene_timer = self.create_timer(2.0, self._try_scene, callback_group=cb)
 
@@ -318,12 +347,62 @@ class So101ArmPlanner(Node):
                 z = self.bench_floor_z
             top = z + self.floor_padding
             objs.append(box("floor", (0.0, 0.0, top - 0.05), (3.0, 3.0, 0.1)))
+        if self._trailer is not None:
+            objs.append(self._trailer)
         b = self.body_boxes
         for i in range(len(b) // 6):
             c, sz = b[6 * i:6 * i + 3], b[6 * i + 3:6 * i + 6]
             if min(sz) > 0.0:
                 objs.append(box(f"body_{i}", c, sz))
         return objs
+
+    def _load_trailer(self) -> Optional[CollisionObject]:
+        path = self.trailer_mesh
+        if not path:
+            return None
+        if not os.path.isabs(path):
+            from ament_index_python.packages import get_package_share_directory
+            path = os.path.join(get_package_share_directory("mobile_manipulation"), path)
+        try:
+            data = open(path, "rb").read()
+            n = struct.unpack("<I", data[80:84])[0]
+            tri = []
+            for i in range(n):  # binary STL: normal(3f) v0 v1 v2 (9f) attr(H)
+                v = struct.unpack_from("<9f", data, 84 + 50 * i + 12)
+                tri.append((v[0:3], v[3:6], v[6:9]))
+        except (OSError, struct.error) as e:
+            self.get_logger().error(f"trailer mesh {path}: {e}")
+            return None
+        x0, y0, z0, yaw = self.trailer_pose
+        c, s, k = math.cos(yaw), math.sin(yaw), self.trailer_scale
+        xmin, xmax, ymax, zmax = self.trailer_cutout
+
+        def tf(v):
+            x, y, z = v[0] * k, v[1] * k, v[2] * k
+            return (c * x - s * y + x0, s * x + c * y + y0, z + z0)
+
+        mesh, index, dropped = Mesh(), {}, 0
+        for t in tri:
+            pts = [tf(v) for v in t]
+            if any(xmin < q[0] < xmax and abs(q[1]) < ymax and q[2] < zmax for q in pts):
+                dropped += 1
+                continue
+            ids = []
+            for q in pts:
+                key = tuple(round(a, 6) for a in q)
+                if key not in index:
+                    index[key] = len(mesh.vertices)
+                    mesh.vertices.append(Point(x=key[0], y=key[1], z=key[2]))
+                ids.append(index[key])
+            mesh.triangles.append(MeshTriangle(vertex_indices=ids))
+        o = CollisionObject()
+        o.header.frame_id = self.ik_frame
+        o.id = "trailer"
+        o.meshes, o.mesh_poses, o.operation = [mesh], [Pose()], CollisionObject.ADD
+        o.mesh_poses[0].orientation.w = 1.0
+        self.get_logger().info(f"trailer: {len(mesh.triangles)} triangles "
+                               f"({dropped} under the arm base dropped)")
+        return o
 
     def _apply_scene(self, wait: bool) -> bool:
         objs = self._world_objects()
@@ -399,17 +478,126 @@ class So101ArmPlanner(Node):
 
     # ------------------------------------------------------------- execution
     def execute(self, positions: List[float], duration: float = 0.0) -> bool:
-        """Send one joint-space waypoint to the trajectory controller and wait."""
+        """Move the arm to joint positions and wait: the straight joint-space move if
+        it is collision-free (or plan_paths is off), else an OMPL-planned path."""
         if not self._traj_ac.wait_for_server(timeout_sec=5.0):
             self.get_logger().error("FollowJointTrajectory server unavailable "
                                     "(use follower_split.launch.py arm_trajectory_controller)")
             return False
+        target = [float(v) for v in positions]
+        duration = duration or self.move_duration
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = list(self.joint_names)
+        if self.plan_paths:
+            straight = self._straight_path_clear(target)
+            if straight is None:
+                return False
+            if not straight:
+                traj = self._plan_path(target, duration)
+                if traj is None:
+                    return False
+                goal.trajectory = traj
+                return self._send_and_wait(self._traj_ac, goal, "planned trajectory")
         goal.trajectory.points = [JointTrajectoryPoint(
-            positions=[float(v) for v in positions],
-            time_from_start=_duration(duration or self.move_duration))]
+            positions=target, time_from_start=_duration(duration))]
         return self._send_and_wait(self._traj_ac, goal, "trajectory")
+
+    def _arm_now(self) -> Optional[List[float]]:
+        with self._js_lock:
+            if not all(n in self._joints for n in self.joint_names):
+                return None
+            return [self._joints[n] for n in self.joint_names]
+
+    def _straight_path_clear(self, target: List[float]) -> Optional[bool]:
+        """True if every sample of the straight joint-space move (start excluded) is
+        collision-free; False if one isn't; None if it can't be checked."""
+        start = self._arm_now()
+        if start is None:
+            self.get_logger().error("no joint states: can't collision-check the move")
+            return None
+        if not self._valid_cli.wait_for_service(timeout_sec=5.0):
+            self.get_logger().error("/check_state_validity unavailable (is move_group "
+                                    "running?); not moving unchecked")
+            return None
+        if not self._scene_done:
+            self.get_logger().warn("MoveIt world (floor) not applied yet; checking without it")
+        span = max(abs(t - s0) for t, s0 in zip(target, start))
+        n = max(1, int(math.ceil(span / max(self.check_step, 1e-3))))
+        base = self._joint_state()
+        for i in range(1, n + 1):
+            a = i / n
+            q = [s0 + a * (t - s0) for s0, t in zip(start, target)]
+            req = GetStateValidity.Request()
+            req.group_name = self.group
+            js = JointState(name=list(base.name), position=list(base.position))
+            for name, v in zip(self.joint_names, q):
+                if name in js.name:
+                    js.position[js.name.index(name)] = v
+                else:
+                    js.name.append(name)
+                    js.position.append(v)
+            req.robot_state.joint_state = js
+            res = self._wait(self._valid_cli.call_async(req), 5.0)
+            if res is None:
+                self.get_logger().error("/check_state_validity timed out; not moving unchecked")
+                return None
+            if not res.valid:
+                hits = sorted({tuple(sorted((c.contact_body_1, c.contact_body_2)))
+                               for c in res.contacts})
+                self.get_logger().info(
+                    f"straight move collides at {100 * a:.0f}% "
+                    f"({', '.join(f'{x}/{y}' for x, y in hits) or 'invalid state'}); planning")
+                return False
+        return True
+
+    def _plan_path(self, target: List[float], min_duration: float):
+        """OMPL path from the current state to target (JointTrajectory) or None."""
+        if not self._plan_cli.wait_for_service(timeout_sec=5.0):
+            self.get_logger().error("/plan_kinematic_path unavailable (is move_group running?)")
+            return None
+        req = GetMotionPlan.Request()
+        mp = req.motion_plan_request
+        mp.group_name = self.group
+        mp.pipeline_id = "ompl"
+        mp.planner_id = self.planner_id
+        mp.num_planning_attempts = self.planning_attempts
+        mp.allowed_planning_time = self.planning_time
+        mp.max_velocity_scaling_factor = self.max_vel_scaling
+        mp.max_acceleration_scaling_factor = self.max_vel_scaling
+        mp.start_state.joint_state = self._joint_state()
+        c = Constraints()
+        for name, v in zip(self.joint_names, target):
+            c.joint_constraints.append(JointConstraint(
+                joint_name=name, position=float(v), tolerance_above=0.01,
+                tolerance_below=0.01, weight=1.0))
+        mp.goal_constraints = [c]
+        res = self._wait(self._plan_cli.call_async(req), self.planning_time + 10.0)
+        if res is None:
+            self.get_logger().error("/plan_kinematic_path timed out")
+            return None
+        r = res.motion_plan_response
+        if r.error_code.val != MoveItErrorCodes.SUCCESS or not r.trajectory.joint_trajectory.points:
+            self.get_logger().error(f"no collision-free path (code {r.error_code.val}); "
+                                    f"not moving")
+            return None
+        traj = r.trajectory.joint_trajectory
+        # Keep only the arm joints the controller expects, in its order.
+        idx = [traj.joint_names.index(n) for n in self.joint_names]
+        end = traj.points[-1].time_from_start
+        total = end.sec + end.nanosec * 1e-9
+        k = max(1.0, min_duration / total) if total > 0 else 1.0  # never faster than before
+        pts = []
+        for pt in traj.points:
+            t = (pt.time_from_start.sec + pt.time_from_start.nanosec * 1e-9) * k
+            pts.append(JointTrajectoryPoint(
+                positions=[pt.positions[i] for i in idx],
+                velocities=[pt.velocities[i] / k for i in idx] if pt.velocities else [],
+                accelerations=[pt.accelerations[i] / k ** 2 for i in idx]
+                if pt.accelerations else [],
+                time_from_start=_duration(t)))
+        traj.joint_names, traj.points = list(self.joint_names), pts
+        self.get_logger().info(f"planned path: {len(pts)} points, {total * k:.1f} s")
+        return traj
 
     def set_gripper(self, position: float) -> bool:
         if not self._grip_ac.wait_for_server(timeout_sec=5.0):
