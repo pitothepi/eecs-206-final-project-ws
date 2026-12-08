@@ -27,6 +27,8 @@ successful, and the state fails on a False result or a per-step timeout.
                       points at the block from where the robot actually stopped
                    2b. re-measure the block up close (approach pose, then scan
                       pose); not seen -> skip step 3 rather than drive in blind
+                   2c. Spin again to face the re-measured block (within
+                      turn_tolerance: BackUp is straight)
                    3. Nav2 BackUp (arm on back) / DriveOnHeading (front) straight
                       in until base_footprint is d_standoff from the block
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
@@ -367,16 +369,20 @@ class StateMachine(Node):
         t, q = tf.transform.translation, tf.transform.rotation
         return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
 
-    def _spin_to_face_block(self):
+    def _spin_to_face_block(self, label="face block", tolerance=None):
         """Step 2: Nav2 Spin so the arm side points at the block from where we stopped.
 
         If Spin aborts (e.g. "Collision Ahead": something in the local costmap
         within the footprint's turning circle), re-check the heading: within
         face_tolerance -> carry on (BackUp and the close-up re-detection absorb a
         small error); else retry from where it stopped, face_retries times.
+        tolerance overrides face_tolerance (the re-aim after the re-measure is
+        tighter: BackUp is straight, so heading error becomes sideways offset).
         """
+        tol = self.face_tol if tolerance is None else tolerance
+
         def face_delta():
-            pose = self._robot_map_pose("face block")
+            pose = self._robot_map_pose(label)
             if pose is None:
                 return None
             want = facing_yaw(pose[:2], self._block_map[:2], self._standoff.arm_on_back)
@@ -386,15 +392,15 @@ class StateMachine(Node):
             delta = face_delta()
             if delta is None:
                 return None
-            self.get_logger().info(f"face block: spin {math.degrees(delta):.1f} deg")
+            self.get_logger().info(f"{label}: spin {math.degrees(delta):.1f} deg")
             if abs(delta) < self.turn_tol:
                 return True
             # Spin's target_yaw is relative, sign = direction.
             return Spin.Goal(target_yaw=float(delta),
                              time_allowance=self._duration(self.nav_timeout))
 
-        label, spin_start, timeout = self._action(
-            "face block", self._spin_ac, make_goal, self.nav_timeout)
+        _, spin_start, timeout = self._action(
+            label, self._spin_ac, make_goal, self.nav_timeout)
 
         def start(tries_left=self.face_retries):
             res = spin_start()
@@ -415,14 +421,14 @@ class StateMachine(Node):
                     finish(False)
                     return
                 short = math.degrees(abs(delta))
-                if abs(delta) <= self.face_tol:
+                if abs(delta) <= tol:
                     self.get_logger().warn(
-                        f"face block: Spin stopped {short:.0f} deg short, within "
-                        f"face_tolerance; continuing")
+                        f"{label}: Spin stopped {short:.0f} deg short, within "
+                        f"tolerance; continuing")
                     finish(True)
                 elif tries_left > 0:
                     self.get_logger().warn(
-                        f"face block: Spin stopped {short:.0f} deg short; retrying "
+                        f"{label}: Spin stopped {short:.0f} deg short; retrying "
                         f"({tries_left} left)")
                     nxt = start(tries_left - 1)
                     if isinstance(nxt, bool):
@@ -431,7 +437,7 @@ class StateMachine(Node):
                         nxt.add_done_callback(lambda f: finish(f.result()))
                 else:
                     self.get_logger().error(
-                        f"face block: Spin stopped {short:.0f} deg short, no retries left "
+                        f"{label}: Spin stopped {short:.0f} deg short, no retries left "
                         f"(check the local costmap around the robot)")
                     finish(False)
 
@@ -769,6 +775,7 @@ class StateMachine(Node):
             self._nav("staging", lambda: self._standoff_goal),  # 1. room to turn
             self._spin_to_face_block(),                          # 2. aim the arm side
             self._remeasure_block(),                             # 2b. look again, up close
+            self._spin_to_face_block("re-aim", self.turn_tol),     # 2c. face the new estimate
             self._final_approach(),                              # 3. straight in
         ], after=self._compute_arm_ik)
 
