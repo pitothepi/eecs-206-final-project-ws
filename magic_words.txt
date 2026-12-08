@@ -10,6 +10,8 @@ ros2 launch mobile_manipulation robot_bringup.launch.py
 
 # 3. Laptop: Nav2 + vision + move_group + arm planner + state machine + RViz
 ros2 launch mobile_manipulation mission.launch.py map:=$HOME/maps/lab_map.yaml
+# or, with no saved map (SLAM maps as it goes; no 2D Pose Estimate needed):
+# ros2 launch mobile_manipulation mission.launch.py slam:=true
 #    (defaults: arm on the back, LiDAR filter runs here /scan -> /scan_filtered)
 
 # 4. Laptop: in RViz click "2D Pose Estimate" on the robot's real position, then go / stop / watch

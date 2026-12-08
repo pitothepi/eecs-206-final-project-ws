@@ -45,6 +45,23 @@ BEHAVIOR_SERVER = {
 }
 
 
+# slam_toolbox (map as we go) overrides on top of its online_sync defaults.
+# LDS-01/02 range is 3.5 m; frequent map updates and small travel thresholds so the
+# global costmap fills in while the robot spins in place to search.
+SLAM_OVERRIDES = {
+    "mode": "mapping",
+    "odom_frame": "odom",
+    "map_frame": "map",
+    "base_frame": "base_footprint",
+    "max_laser_range": 3.5,
+    "resolution": 0.05,
+    "map_update_interval": 1.0,
+    "minimum_travel_distance": 0.15,
+    "minimum_travel_heading": 0.2,
+    "transform_timeout": 0.5,
+}
+
+
 def find_burger_params(share_dir: str, distro: str = "") -> str:
     """Locate burger.yaml in turtlebot3_navigation2 (layout differs between releases)."""
     candidates = [os.path.join(share_dir, "param", "burger.yaml")]
@@ -58,7 +75,7 @@ def find_burger_params(share_dir: str, distro: str = "") -> str:
 
 def patch_nav2_params(params, footprint: str, xy_tol: float, yaw_tol: float,
                       min_vel_x=None, scan_topic: str = DEFAULT_SCAN_TOPIC,
-                      initial_pose=None):
+                      initial_pose=None, slam_defaults=None):
     """Rewrite a loaded Nav2 params dict in place and return it."""
     scan_topic = scan_topic.strip("/") or DEFAULT_SCAN_TOPIC
     rename_scan = scan_topic != DEFAULT_SCAN_TOPIC
@@ -97,6 +114,14 @@ def patch_nav2_params(params, footprint: str, xy_tol: float, yaw_tol: float,
         amcl = params.setdefault("amcl", {}).setdefault("ros__parameters", {})
         amcl["set_initial_pose"] = True
         amcl["initial_pose"] = {"x": x, "y": y, "z": 0.0, "yaw": yaw}
+
+    if slam_defaults is not None:
+        # nav2_bringup's slam:=True passes this file to slam_toolbox when it has a
+        # slam_toolbox section (otherwise slam_toolbox reads /scan, not the filtered one).
+        slam = dict((slam_defaults.get("slam_toolbox") or {}).get("ros__parameters") or {})
+        slam.update(SLAM_OVERRIDES)
+        slam["scan_topic"] = "/" + scan_topic
+        params["slam_toolbox"] = {"ros__parameters": slam}
     return params
 
 

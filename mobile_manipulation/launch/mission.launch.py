@@ -4,6 +4,9 @@ Full robot (Pi runs turtlebot3_bringup + robot_bringup.launch.py):
     ros2 launch mobile_manipulation mission.launch.py map:=$HOME/maps/lab_map.yaml
     ros2 service call /state_machine/start std_srvs/srv/Trigger
 
+No saved map (SLAM maps as it goes; the start spot is the map origin, no pose estimate):
+    ros2 launch mobile_manipulation mission.launch.py slam:=true
+
 Arm on a table (the team's existing bringup runs the arm, camera and move_group):
     ros2 launch so101_bringup follower_moveit_demo.launch.py use_cameras:=true use_rviz:=false
     ros2 launch mobile_manipulation mission.launch.py bench:=true
@@ -73,7 +76,16 @@ def _setup(context):
     if on("use_nav2") and not bench:
         tb3_nav = get_package_share_directory("turtlebot3_navigation2")
         src = lc("nav2_params") or find_burger_params(tb3_nav, os.environ.get("ROS_DISTRO", ""))
+        slam = on("slam")
         initial_pose = yaml.safe_load(lc("initial_pose")) if lc("initial_pose") else None
+        slam_defaults = None
+        if slam:
+            if initial_pose is not None:
+                print("[mission.launch] slam:=true: ignoring initial_pose (start = map origin)")
+                initial_pose = None
+            with open(os.path.join(get_package_share_directory("slam_toolbox"), "config",
+                                   "mapper_params_online_sync.yaml")) as f:
+                slam_defaults = yaml.safe_load(f)
         out = write_patched_params(
             src,
             os.path.join(tempfile.gettempdir(), "mobile_manipulation_nav2_params.yaml"),
@@ -83,6 +95,7 @@ def _setup(context):
             min_vel_x=-0.10 if on("allow_reverse") else None,
             scan_topic=scan_topic,
             initial_pose=initial_pose,
+            slam_defaults=slam_defaults,
         )
         # nav2_bringup directly, not turtlebot3_navigation2's navigation2.launch.py:
         # that one has no use_rviz arg and always opens a second RViz (two
@@ -91,6 +104,7 @@ def _setup(context):
             PythonLaunchDescriptionSource(os.path.join(
                 get_package_share_directory("nav2_bringup"), "launch", "bringup_launch.py")),
             launch_arguments={"map": lc("map"), "params_file": out,
+                              "slam": "True" if slam else "False",
                               "use_sim_time": lc("use_sim_time")}.items(),
         ))
 
@@ -190,7 +204,9 @@ def _setup(context):
 
 def generate_launch_description():
     args = [
-        ("map", os.path.expanduser("~/maps/lab_map.yaml"), ""),
+        ("map", os.path.expanduser("~/maps/lab_map.yaml"), "saved map (unused with slam:=true)"),
+        ("slam", "false", "true: slam_toolbox maps as it goes instead of map + AMCL; "
+                          "the start spot is the map origin"),
         ("bench", "false", "true: arm on a table with follower_moveit_demo running"),
         ("mode", "", "full | arm_only | nav_only (empty = pipeline.yaml; bench -> arm_only)"),
         ("use_sim_time", "false", ""),
