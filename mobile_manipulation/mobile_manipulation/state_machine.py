@@ -13,17 +13,20 @@ Each state is a queue of steps. A step returns a future (Trigger response or
 nav bool) or a plain bool; the queue advances when the future is done and
 successful, and the state fails on a False result or a per-step timeout.
 
-  PERCEIVE_OBJECT  /open_gripper, arm -> scan pose, average fresh ``block`` TFs in map.
+  PERCEIVE_OBJECT  /open_gripper, arm -> search pose (camera level), average fresh
+                   ``block`` TFs in map.
                    Not seen within perceive_timeout_sec -> SEARCH: look left, look
                    right (arm pan), turn the base ~60 deg in place and look
                    center/left/right again, up to search_base_turns turns
                    (5 x 60 deg = the full circle). Then fail "block not found".
   COMPUTE_STANDOFF StandoffCalculator (d_standoff back along robot->block line)
-  NAV2_APPROACH    tuck arm, then three steps:
+  NAV2_APPROACH    tuck arm, then:
                    1. NavigateToPose to a staging pose staging_distance from the
                       block, facing it (room to turn; loose xy tolerance)
                    2. Nav2 Spin in place so the arm side (back if arm_on_back)
                       points at the block from where the robot actually stopped
+                   2b. re-measure the block up close (approach pose, then scan
+                      pose); not seen -> skip step 3 rather than drive in blind
                    3. Nav2 BackUp (arm on back) / DriveOnHeading (front) straight
                       in until base_footprint is d_standoff from the block
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
@@ -151,6 +154,7 @@ class StateMachine(Node):
         self._srv = {
             "scan_pose": cli(f"{arm_ns}/scan_pose"),
             "search_pose": cli(f"{arm_ns}/search_pose"),
+            "approach_pose": cli(f"{arm_ns}/approach_pose"),
             "scan_left": cli(f"{arm_ns}/scan_left"),
             "scan_right": cli(f"{arm_ns}/scan_right"),
             "compute_ik": cli(f"{arm_ns}/compute_ik"),
@@ -438,12 +442,111 @@ class StateMachine(Node):
             return out
         return (label, start, timeout * (1 + max(self.face_retries, 0)))
 
+    def _remeasure_block(self):
+        """Step 2b: measure the block again from the staging pose before driving in.
+
+        The search estimate comes from a nearly level camera, where 1 deg of camera
+        pitch error (arm zero, camera mount) moves a 1.7 m range by ~0.2 m. From
+        staging (~0.7 m) the same error costs a few cm. Looks with approach_pose
+        (floor ~0.4-1.4 m behind the robot), then scan_pose (~0.35-0.9 m). Not seen
+        from either: _remeasured stays False and the final approach is skipped.
+        """
+        views = ["approach_pose", "scan_pose"]
+
+        def start():
+            self._remeasured = False
+            if not self._use_arm:
+                return True
+            out = Future()
+
+            def finish(ok):
+                if not out.done():
+                    out.set_result(ok)
+
+            def look(i):
+                if i >= len(views):
+                    self.get_logger().warn("re-measure: block not seen from staging")
+                    finish(True)
+                    return
+                client = self._srv[views[i]]
+                if not client.service_is_ready():
+                    self.get_logger().error(f"service {client.srv_name} not available")
+                    finish(False)
+                    return
+
+                def moved(f):
+                    if not self._ok(f.result()):
+                        self.get_logger().error(f"re-measure: {views[i]} failed")
+                        finish(False)
+                        return
+                    self._collect_block(lambda center: seen(center, i))
+                client.call_async(Trigger.Request()).add_done_callback(moved)
+
+            def seen(center, i):
+                if center is None:
+                    look(i + 1)
+                    return
+                old = self._block_map
+                shift = math.hypot(center[0] - old[0], center[1] - old[1])
+                self._block_map = np.asarray(center)
+                self._remeasured = True
+                self.get_logger().info(
+                    f"re-measure ({views[i]}): block at ({center[0]:.2f}, {center[1]:.2f}), "
+                    f"{shift:.2f} m from the search estimate")
+                finish(True)
+
+            look(0)
+            return out
+        return ("re-measure block", start,
+                len(views) * (self.arm_timeout + self.perceive_timeout) + 5.0)
+
+    def _collect_block(self, done):
+        """Sample fresh ``block`` TFs (stamped after this call) for perceive_timeout;
+        done(center or None) with the robust center of perceive_samples samples."""
+        start_ns = self.get_clock().now().nanoseconds
+        deadline = time.monotonic() + self.perceive_timeout
+        samples, stamps, state = [], set(), {"timer": None}
+
+        def end(center):
+            if state["timer"] is not None:
+                state["timer"].cancel()
+                self.destroy_timer(state["timer"])
+                state["timer"] = None
+                done(center)
+
+        def poll():
+            if state["timer"] is None:
+                return
+            try:
+                tf = self._tf_buffer.lookup_transform(self.map_frame, self.block_frame, Time())
+                stamp = Time.from_msg(tf.header.stamp).nanoseconds
+                if stamp > start_ns and stamp not in stamps:
+                    stamps.add(stamp)
+                    t = tf.transform.translation
+                    samples.append((t.x, t.y, t.z))
+            except TransformException:
+                pass
+            if len(samples) >= self.perceive_samples:
+                center, _ = robust_center(samples, self.perceive_max_spread)
+                if center is not None:
+                    end(center)
+                    return
+                samples.clear()
+            if time.monotonic() > deadline:
+                end(None)
+        state["timer"] = self.create_timer(0.1, poll)
+
     def _final_approach(self):
         """Step 3: straight in (BackUp for a back-mounted arm) until d_standoff from the block."""
         back = self._standoff.arm_on_back
         client, cls = (self._backup_ac, BackUp) if back else (self._drive_ac, DriveOnHeading)
 
         def make_goal():
+            if self._use_arm and not self._remeasured:
+                self.get_logger().warn(
+                    "final approach: skipped, block not re-measured from staging "
+                    "(won't back up on the long-range estimate)")
+                return True
             pose = self._robot_map_pose("final approach")
             if pose is None:
                 return None
@@ -585,6 +688,7 @@ class StateMachine(Node):
 
     def _start(self):
         self._block_map = self._standoff_goal = self._home = None
+        self._remeasured = False
         if not self._use_nav:  # arm_only: the block is already in front of the arm
             self._compute_arm_ik()
             return
@@ -664,6 +768,7 @@ class StateMachine(Node):
             self._call("tuck"),
             self._nav("staging", lambda: self._standoff_goal),  # 1. room to turn
             self._spin_to_face_block(),                          # 2. aim the arm side
+            self._remeasure_block(),                             # 2b. look again, up close
             self._final_approach(),                              # 3. straight in
         ], after=self._compute_arm_ik)
 

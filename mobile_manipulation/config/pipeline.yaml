@@ -96,6 +96,9 @@ so101_arm_planner:
     # image; the close-up scan_joints view covers that range before grasping.
     search_joints: [-0.43, -0.97, 0.45, 0.50, 0.0]
     search_pan_offset: 0.6                # rad: scan_left / scan_right pan the search pose
+    # Re-measure from the staging pose before backing in: camera ~35 deg down,
+    # ~0.27 m up, floor ~0.4-1.4 m behind the robot (then scan_joints if not seen).
+    approach_joints: [-0.54, -0.5, 0.1, 1.06, 0.0]
     tuck_joints: [0.0, -1.57, 1.57, 0.75, 0.0]  # SRDF "rest"; TUNE: stay below the LiDAR
 
     gripper_open: 1.5                     # SRDF "open"; TUNE: jaws must clear a 6.5 cm ball
