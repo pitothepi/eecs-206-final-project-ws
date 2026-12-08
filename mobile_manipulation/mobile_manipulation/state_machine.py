@@ -150,6 +150,7 @@ class StateMachine(Node):
             return self.create_client(Trigger, name)
         self._srv = {
             "scan_pose": cli(f"{arm_ns}/scan_pose"),
+            "search_pose": cli(f"{arm_ns}/search_pose"),
             "scan_left": cli(f"{arm_ns}/scan_left"),
             "scan_right": cli(f"{arm_ns}/scan_right"),
             "compute_ik": cli(f"{arm_ns}/compute_ik"),
@@ -594,7 +595,7 @@ class StateMachine(Node):
         self._home = (robot[0], robot[1], 0.0)
         self._search = deque(search_plan(self.search_base_turns, self._use_arm, self._use_nav))
         self._search_total = len(self._search)
-        self._enter(S.PERCEIVE_OBJECT, [self._call("open"), self._call("scan_pose")],
+        self._enter(S.PERCEIVE_OBJECT, [self._call("open"), self._call("search_pose")],
                     after=self._begin_sampling)
 
     def _begin_sampling(self):

@@ -62,7 +62,8 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | `footprint` | `mission.launch.py` arg | A polygon around the TB3, the caster platform and the tucked arm. |
 | `d_standoff`, `arm_on_back` | `config/pipeline.yaml` | The distance from `base_footprint` to where the arm grasps best. `arm_on_back: true` and `allow_reverse:=true` are the defaults (back mount); set both false for a front mount. |
 | `xy_goal_tolerance`, `yaw_goal_tolerance` | `mission.launch.py` args | Defaults 0.15 m / 0.10 rad. Keep xy loose: below ~0.1 m DWB circles around the goal. After parking, the state machine turns in place so the arm side points exactly at the block (`face_block_after_approach`, accuracy `turn_tolerance`). |
-| `scan_joints` | `pipeline.yaml` | The wrist camera must look **down** at the floor past the gripper. |
+| `search_joints` | `pipeline.yaml` | Search view: camera level, ~0.30 m up, looking straight back. `scan_left` / `scan_right` pan it by `search_pan_offset`. |
+| `scan_joints` | `pipeline.yaml` | Close-up view before grasping: the wrist camera must look **down** at the floor past the gripper. |
 | `search_pan_offset`, `search_turn_rad` | `pipeline.yaml` | The camera views should overlap a little: pan the arm by hand and watch the debug image. |
 | `turn_min_angular` | `pipeline.yaml` | The lowest `/cmd_vel` turn rate at which the robot still actually turns. |
 | `tuck_joints` | `pipeline.yaml` | The arm must stay below the LiDAR (about 0.17 m). Otherwise use the LiDAR filter. |

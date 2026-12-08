@@ -29,7 +29,8 @@ Requires the team's existing MoveIt bringup:
 
 Services (all std_srvs/Trigger):
     ~/compute_ik       locate block in arm_base_frame, solve IK for pre-grasp & grasp
-    ~/move_to_pregrasp ~/move_to_grasp ~/lift ~/place ~/scan_pose ~/scan_left ~/scan_right ~/tuck
+    ~/move_to_pregrasp ~/move_to_grasp ~/lift ~/place ~/scan_pose ~/tuck
+    ~/search_pose ~/scan_left ~/scan_right   (search views: level camera, panned)
     /open_gripper /close_gripper /toggle_gripper
 """
 
@@ -103,9 +104,11 @@ class So101ArmPlanner(Node):
         self.block_height = float(p("block_height", 0.065).value)  # ball diameter
         self.place_clearance = float(p("place_clearance", 0.01).value)
         self.tuck_joints = list(p("tuck_joints", [0.0, -1.57, 1.57, 0.75, 0.0]).value)
-        # Camera looks down at the floor past the gripper (TUNE).
+        # Close-up view before grasping: camera looks down at the floor past the gripper.
         self.scan_joints = list(p("scan_joints", [0.0, -1.0, 0.6, 1.2, 0.0]).value)
-        # Search: look left/right by panning the scan pose (shoulder_pan = joint 0).
+        # Search view: camera level and higher, looking straight back (see pipeline.yaml).
+        self.search_joints = list(p("search_joints", [-0.43, -0.97, 0.45, 0.50, 0.0]).value)
+        # Search: look left/right by panning the search pose (shoulder_pan = joint 0).
         self.search_pan_offset = float(p("search_pan_offset", 0.6).value)
 
         self.gripper_open = float(p("gripper_open", 1.5).value)
@@ -153,6 +156,7 @@ class So101ArmPlanner(Node):
         srv("~/lift", lambda: self._move_stored(self._pregrasp, "lift"))
         srv("~/place", self._place)
         srv("~/scan_pose", lambda: self._result(self.execute(self.scan_joints), "scan pose"))
+        srv("~/search_pose", lambda: self._result(self.execute(self.search_joints), "search pose"))
         srv("~/scan_left", lambda: self._result(self.execute(self._panned_scan(+1)), "scan left"))
         srv("~/scan_right", lambda: self._result(self.execute(self._panned_scan(-1)), "scan right"))
         srv("~/tuck", lambda: self._result(self.execute(self.tuck_joints), "tucked"))
@@ -333,7 +337,7 @@ class So101ArmPlanner(Node):
         return self._result(ok, "at place pose (now open the gripper)")
 
     def _panned_scan(self, direction: int) -> List[float]:
-        joints = list(self.scan_joints)
+        joints = list(self.search_joints)
         joints[0] += direction * self.search_pan_offset  # +pan turns the arm left
         return joints
 

@@ -246,14 +246,14 @@ def search_plan(base_turns, use_arm, use_base):
     """Order of search views after the first straight-ahead look fails.
 
     Each entry is a list of actions done before looking again:
-      "scan_left" / "scan_right" / "scan_pose"  arm views (wrist camera)
+      "scan_left" / "scan_right" / "search_pose"  arm views (wrist camera, level)
       "turn"                                   rotate the base in place
     Pattern: left, right, then turn and look center/left/right, repeated.
     """
     sweep = [["scan_left"], ["scan_right"]] if use_arm else []
     plan = list(sweep)
     if use_base:
-        center = ["scan_pose"] if use_arm else []
+        center = ["search_pose"] if use_arm else []
         for _ in range(int(base_turns)):
             plan.append(center + ["turn"])
             plan.extend(sweep)
