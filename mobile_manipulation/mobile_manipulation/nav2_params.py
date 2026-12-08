@@ -46,14 +46,14 @@ BEHAVIOR_SERVER = {
 
 
 # slam_toolbox (map as we go) overrides on top of its online_sync defaults.
-# LDS-01/02 range is 3.5 m; frequent map updates and small travel thresholds so the
+# LDS-02 (LD08, this robot) reaches 8 m (LDS-01: 3.5 m); frequent map updates and small travel thresholds so the
 # global costmap fills in while the robot spins in place to search.
 SLAM_OVERRIDES = {
     "mode": "mapping",
     "odom_frame": "odom",
     "map_frame": "map",
     "base_frame": "base_footprint",
-    "max_laser_range": 3.5,
+    "max_laser_range": 8.0,
     "resolution": 0.05,
     "map_update_interval": 1.0,
     "minimum_travel_distance": 0.15,

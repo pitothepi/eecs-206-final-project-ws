@@ -102,7 +102,7 @@ def test_slam_section_added_with_filtered_scan():
     slam = p["slam_toolbox"]["ros__parameters"]
     assert slam["scan_topic"] == "/scan_filtered"
     assert slam["solver_plugin"] == "x"  # other defaults kept
-    assert slam["max_laser_range"] == 3.5 and slam["mode"] == "mapping"
+    assert slam["max_laser_range"] == 8.0 and slam["mode"] == "mapping"
 
 
 def test_no_slam_section_by_default():
