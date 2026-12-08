@@ -73,6 +73,14 @@ so101_arm_planner:
     arm_base_frame: follower/base_link    # TF name on the TurtleBot; base_link on the bench
     floor_frame: base_footprint           # "" on the bench -> bench_floor_z
     bench_floor_z: 0.0
+    # Collision-checked arm moves: straight joint move if it's clear of the MoveIt world
+    # (checked every path_check_step_rad), else an OMPL path; no path -> the move fails.
+    plan_paths: true
+    path_check_step_rad: 0.05
+    planning_time_sec: 5.0
+    planning_attempts: 3
+    planner_id: RRTConnect
+    max_velocity_scaling: 0.15            # planned paths; also never faster than move_duration_sec
     # MoveIt world for IK collision checks (arm, gripper and wrist camera stay clear):
     add_floor: true
     floor_padding: -0.005                 # m: floor modeled this far above (+) / below (-) the real one;
@@ -80,6 +88,9 @@ so101_arm_planner:
     # Robot body / trailer boxes, 6 numbers each [cx, cy, cz, sx, sy, sz] in the arm base frame
     # (x points away from the robot for the back mount). TUNE: measure; zero size = off.
     body_boxes: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    # Trailer plate from Trailer.step, placed by the arm base's pocket (see so101_arm_planner).
+    trailer_mesh: meshes/trailer.stl       # "" = no trailer
+    trailer_pose: [0.078, 0.0, 0.0114, 1.5708]  # x, y, z (m), yaw (rad) of the STEP frame in the arm base frame
     block_frame: block
     joint_states_topic: /follower/joint_states
 
