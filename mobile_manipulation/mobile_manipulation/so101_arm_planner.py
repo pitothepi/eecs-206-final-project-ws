@@ -57,14 +57,16 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from mobile_manipulation.block_locator import BlockLocator
 from mobile_manipulation.geometry import top_down_quat, wrist_z_targets
 
-# parallel_gripper_action_controller uses control_msgs/action/ParallelGripperCommand.
-# Fall back to the classic GripperCommand if this control_msgs build lacks it.
+# The gripper action must match the controller in follower_split_controllers.yaml:
+#   position_controllers/GripperActionController (default; Humble and Jazzy)
+#       -> control_msgs/action/GripperCommand            (parallel_gripper: false)
+#   parallel_gripper_action_controller/GripperActionController (Jazzy+ only)
+#       -> control_msgs/action/ParallelGripperCommand    (parallel_gripper: true)
+from control_msgs.action import GripperCommand
 try:
-    from control_msgs.action import ParallelGripperCommand as _GripperAction
-    _PARALLEL = True
+    from control_msgs.action import ParallelGripperCommand
 except ImportError:  # pragma: no cover
-    from control_msgs.action import GripperCommand as _GripperAction
-    _PARALLEL = False
+    ParallelGripperCommand = None
 
 
 def _duration(sec: float) -> DurationMsg:
@@ -125,7 +127,12 @@ class So101ArmPlanner(Node):
         self._traj_ac = ActionClient(self, FollowJointTrajectory, p(
             "trajectory_action", "/follower/arm_trajectory_controller/follow_joint_trajectory").value,
             callback_group=cb)
-        self._grip_ac = ActionClient(self, _GripperAction, p(
+        self.parallel_gripper = bool(p("parallel_gripper", False).value)
+        if self.parallel_gripper and ParallelGripperCommand is None:
+            raise RuntimeError("parallel_gripper: true but this control_msgs has no "
+                               "ParallelGripperCommand")
+        self._grip_type = ParallelGripperCommand if self.parallel_gripper else GripperCommand
+        self._grip_ac = ActionClient(self, self._grip_type, p(
             "gripper_action", "/follower/gripper_controller/gripper_cmd").value,
             callback_group=cb)
 
@@ -154,7 +161,7 @@ class So101ArmPlanner(Node):
         srv("/toggle_gripper", self._toggle_gripper)
         self.get_logger().info(
             f"so101_arm_planner ready (group {self.group}, IK link {self.ik_link}, "
-            f"base {self.arm_base_frame}, gripper action {'Parallel' if _PARALLEL else ''}GripperCommand)")
+            f"base {self.arm_base_frame}, gripper action {self._grip_type.__name__})")
 
     # ------------------------------------------------------------------ utils
     def _on_js(self, msg: JointState):
@@ -281,8 +288,8 @@ class So101ArmPlanner(Node):
         if not self._grip_ac.wait_for_server(timeout_sec=5.0):
             self.get_logger().error("gripper action server unavailable")
             return False
-        goal = _GripperAction.Goal()
-        if _PARALLEL:
+        goal = self._grip_type.Goal()
+        if self.parallel_gripper:
             goal.command = JointState(name=[self.gripper_joint], position=[float(position)])
         else:
             goal.command.position = float(position)

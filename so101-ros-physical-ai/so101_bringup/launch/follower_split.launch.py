@@ -77,6 +77,9 @@ def generate_launch_description():
         executable="ros2_control_node",
         namespace=namespace,
         parameters=[controller_config_file],
+        # Humble's controller_manager reads ~/robot_description; Jazzy's reads
+        # robot_description (no-op there). Lets the arm Pi run Humble too.
+        remappings=[("~/robot_description", "robot_description")],
         output="screen",
         emulate_tty=True,
     )

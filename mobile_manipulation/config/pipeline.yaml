@@ -89,6 +89,7 @@ so101_arm_planner:
 
     gripper_open: 1.5                     # SRDF "open"; TUNE: jaws must clear a 6.5 cm ball
     gripper_closed: -0.75
+    parallel_gripper: false               # true only with Jazzy's parallel_gripper_action_controller
     move_duration_sec: 3.0                # every arm move; raise for first tests
     ik_timeout_sec: 1.0
     avoid_collisions: true
