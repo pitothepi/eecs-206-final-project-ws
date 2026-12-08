@@ -126,7 +126,7 @@ class So101ArmPlanner(Node):
         self.search_pan_offset = float(p("search_pan_offset", 0.6).value)
 
         self.gripper_open = float(p("gripper_open", 1.5).value)
-        self.gripper_closed = float(p("gripper_closed", -0.75).value)
+        self.gripper_closed = float(p("gripper_closed", -0.95).value)
         self.gripper_max_effort = float(p("gripper_max_effort", 0.0).value)
         self.move_duration = float(p("move_duration_sec", 3.0).value)
         self.ik_timeout = float(p("ik_timeout_sec", 1.0).value)

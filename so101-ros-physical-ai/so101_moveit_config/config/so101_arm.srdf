@@ -27,7 +27,7 @@
         <joint name="gripper" value="1.5"/>
     </group_state>
     <group_state name="closed" group="gripper">
-        <joint name="gripper" value="-0.79"/>
+        <joint name="gripper" value="-0.92"/>
     </group_state>
     <group_state name="rest" group="manipulator">
         <joint name="elbow_flex" value="1.57"/>
