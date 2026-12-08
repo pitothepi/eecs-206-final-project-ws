@@ -1,0 +1,26 @@
+# person_detector_node (YOLO-World, prompt "person") -> TF person.
+# Same parameters as the vision team's yolo_world.yaml; mission.launch.py sets the
+# topics, target_frame and person_height.
+person_detector_node:
+  ros__parameters:
+    target_class: person
+    # Lab things YOLO-World could otherwise call a person (must NOT include person).
+    distractor_classes: [chair, table, desk, monitor, backpack, coat, door,
+                         whiteboard, trash can, stuffed animal, robot]
+    block_frame: person      # TF child frame the state machine looks up
+    target_frame: base_footprint
+    person_height: 1.65      # m: the head plane; the anchor is the box top
+    detect_conf: 0.30
+    predict_conf: 0.05
+    max_area_frac: 0.9       # people are big in the image when close
+    max_aspect: 5.0          # and tall
+    reject_truncated: false  # the held plushie / image edges cut boxes off
+    border_margin_px: 5      # box top closer than this to the image top: head cut, skip
+    min_area_px: 400
+    max_range_m: 5.0
+    max_rate_hz: 2.0
+    imgsz: 640
+    device: ""
+    publish_debug: true
+    model_path: yolov8s-worldv2.pt   # mission.launch.py passes yolo_model
+    color_gate: false

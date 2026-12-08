@@ -235,6 +235,20 @@ def wrist_z_targets(z_object, gripper_length, pre_grasp_clearance, grasp_clearan
     return z_pre, z_grasp
 
 
+def person_anchor(box, margin=5):
+    """Pixel to localize a person from a detection box (x1, y1, x2, y2, ...).
+
+    The wrist camera (carry pose: ~0.37 m up, 20 deg up) rarely sees the feet, but
+    sees the head from ~1.5 m out, so the anchor is the TOP CENTRE of the box; it
+    is intersected with a plane at head height. Returns (u, v), or None if the
+    box touches the top of the image (head cut off: the top is not the head).
+    """
+    x1, y1, x2 = float(box[0]), float(box[1]), float(box[2])
+    if y1 < margin:
+        return None
+    return (x1 + x2) / 2.0, y1
+
+
 # ---------------------------------------------------------------------------
 # Search behavior (state_machine)
 # ---------------------------------------------------------------------------
@@ -255,18 +269,20 @@ def turn_command(yaw_error, kp, max_w, min_w, tolerance):
     return w, False
 
 
-def search_plan(base_turns, use_arm, use_base):
+def search_plan(base_turns, use_arm, use_base, center="search_pose",
+                left="scan_left", right="scan_right"):
     """Order of search views after the first straight-ahead look fails.
 
     Each entry is a list of actions done before looking again:
-      "scan_left" / "scan_right" / "search_pose"  arm views (wrist camera, level)
-      "turn"                                   rotate the base in place
+      left / right / center   arm views (default the level search pose; the person
+                              search passes carry_left / carry_right / carry_pose)
+      "turn"                  rotate the base in place
     Pattern: left, right, then turn and look center/left/right, repeated.
     """
-    sweep = [["scan_left"], ["scan_right"]] if use_arm else []
+    sweep = [[left], [right]] if use_arm else []
     plan = list(sweep)
     if use_base:
-        center = ["search_pose"] if use_arm else []
+        center = [center] if use_arm else []
         for _ in range(int(base_turns)):
             plan.append(center + ["turn"])
             plan.extend(sweep)

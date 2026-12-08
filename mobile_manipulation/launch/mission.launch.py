@@ -30,6 +30,8 @@ Starts:
     (never pull the Pi's raw 1080p over Wi-Fi).
   - block_perception/block_pose_node, or yolo_world_node with detector:=yolo
     (TF ``block``, floor plane in vision_target_frame).
+  - person_detector_node (use_person_detector): YOLO-World "person" -> TF ``person``
+    (config/person_detector.yaml), for deliver_to: person.
   - move_group (so101_moveit_config) for /compute_ik.
   - so101_arm_planner + state_machine with config/pipeline.yaml, and RViz.
 """
@@ -137,6 +139,24 @@ def _setup(context):
             output="screen", parameters=[vision_params, sim, overrides],
         ))
 
+        # Person detector (deliver_to: person): YOLO-World "person" -> TF person.
+        # Head-height plane, so its target_frame must have the floor at z = 0.
+        if on("use_person_detector"):
+            person_over = {
+                "image_topic": image_topic,
+                "camera_info_topic": "/follower/camera_info",
+                "target_frame": "base_link" if bench else lc("vision_target_frame"),
+                "person_height": float(lc("person_height")),
+                "target_class": lc("person_class"),
+                "model_path": os.path.expanduser(lc("yolo_model")),
+            }
+            actions.append(Node(
+                package="mobile_manipulation", executable="person_detector_node",
+                name="person_detector_node", output="screen",
+                parameters=[os.path.join(pkg, "config", "person_detector.yaml"), sim,
+                            person_over],
+            ))
+
     # --- MoveIt (bench: follower_moveit_demo already runs move_group) --------
     if on("use_move_group") and not bench:
         actions.append(IncludeLaunchDescription(
@@ -154,6 +174,14 @@ def _setup(context):
             package="mobile_manipulation", executable="fake_block_publisher",
             name="fake_block_publisher",
             parameters=[sim, {"parent_frame": "map", "x": x, "y": y, "z": diameter / 2.0}],
+        ))
+    if lc("fake_person_xy"):  # a fake person TF at head height, like the detector's
+        x, y = (float(v) for v in yaml.safe_load(lc("fake_person_xy")))
+        actions.append(Node(
+            package="mobile_manipulation", executable="fake_block_publisher",
+            name="fake_person_publisher",
+            parameters=[sim, {"parent_frame": "map", "child_frame": "person", "x": x, "y": y,
+                              "z": float(lc("person_height"))}],
         ))
 
     # --- Arm planner + state machine -----------------------------------------
@@ -177,6 +205,8 @@ def _setup(context):
         fsm_over["d_standoff"] = float(lc("d_standoff"))
     if lc("arm_on_back"):
         fsm_over["arm_on_back"] = on("arm_on_back")
+    if lc("deliver_to"):
+        fsm_over["deliver_to"] = lc("deliver_to")
     actions.append(Node(
         package="mobile_manipulation", executable="state_machine", name="state_machine",
         output="screen", parameters=[params, fsm_over]))
@@ -200,6 +230,12 @@ def generate_launch_description():
         ("use_arm", "true", "start so101_arm_planner (never in nav_only)"),
         ("use_rviz", "true", ""),
         ("fake_block_xy", "", "[x, y] in map: publish a fake block (testing)"),
+        ("fake_person_xy", "", "[x, y] in map: publish a fake person TF (testing)"),
+        ("deliver_to", "", "person | start (empty = pipeline.yaml)"),
+        ("use_person_detector", "true",
+         "run person_detector_node (YOLO-World 'person', needs ultralytics; needs use_vision)"),
+        ("person_class", "person", "YOLO-World prompt for the person detector"),
+        ("person_height", "1.65", "m: head-height plane the person detector localizes on"),
         ("drop_pose", "", "[x, y, yaw] in map (empty: start pose, or pipeline.yaml if drop_at_start false)"),
         ("d_standoff", "", "m (empty = pipeline.yaml)"),
         ("arm_on_back", "", "true for a back-mounted arm (empty = pipeline.yaml)"),

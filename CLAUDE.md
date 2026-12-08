@@ -30,6 +30,7 @@ Python packages are not symlink-installed, so rebuild after editing them before 
 - **Laptop**: `mobile_manipulation mission.launch.py` (Nav2, image relay, `block_pose_node`, `move_group`, `so101_arm_planner`, `state_machine`, RViz).
 - Both machines: same `ROS_DOMAIN_ID`, `TURTLEBOT3_MODEL=burger`, synced clocks.
 - Start with `ros2 service call /state_machine/start std_srvs/srv/Trigger` after setting the robot pose in RViz (or `initial_pose:=`).
+- After the grasp the arm holds the plushie in `carry_joints` (not `tuck`) and, with `deliver_to: person` (default), the state machine finds a person (`person_detector_node`, TF `person`), approaches front first, presents the arm side and opens after `handover_wait_sec`. No person found -> the old drop-off. `test/test_carry_pose.py` checks the carry pose by FK against the URDF.
 - Test modes: `mode:=full | arm_only | nav_only`, `bench:=true` for arm on a table, `dry_run.launch.py` for Gazebo without hardware.
 
 ## Gotchas

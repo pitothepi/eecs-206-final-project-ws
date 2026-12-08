@@ -11,11 +11,12 @@ It is built on the team's existing arm stack instead of replacing it:
 
 | Node | Does |
 |---|---|
-| `state_machine` | Async FSM: IDLE → PERCEIVE_OBJECT → COMPUTE_STANDOFF → NAV2_APPROACH → COMPUTE_ARM_IK → EXECUTE_GRASP → NAV2_DELIVER → IDLE. If the block isn't in view, PERCEIVE_OBJECT **searches**: it looks left and right (arm pan), then turns the base about 60° in place and looks again, up to a full circle. Services `/state_machine/start` and `/state_machine/cancel`. Publishes `/state_machine/state` and `/state_machine/markers` (RViz). |
+| `state_machine` | Async FSM: IDLE → PERCEIVE_OBJECT → COMPUTE_STANDOFF → NAV2_APPROACH → COMPUTE_ARM_IK → EXECUTE_GRASP → FIND_PERSON → APPROACH_PERSON → HANDOVER → IDLE (`deliver_to: start`, or nobody found: → NAV2_DELIVER → IDLE). After the grasp the arm holds the object in the **carry pose**. FIND_PERSON looks for TF `person` the same way (carry, carry left/right, turn ~60°, full circle); APPROACH_PERSON drives **front first** to `person_standoff` (the LiDAR's back window is filtered, so it never backs up toward a person), then spins the arm side toward them; HANDOVER holds the object out `handover_wait_sec` (or until `/state_machine/release`), opens and tucks. If the block isn't in view, PERCEIVE_OBJECT **searches**: it looks left and right (arm pan), then turns the base about 60° in place and looks again, up to a full circle. Services `/state_machine/start`, `/state_machine/cancel`, `/state_machine/release`. Publishes `/state_machine/state` and `/state_machine/markers` (RViz). |
 | `standoff_calculator` | Computes the parking goal `d_standoff` (0.40 m) back from the block on the robot→block line, facing it, and sends it to Nav2 (`NavigateToPose`). The state machine imports its class. Run alone, it offers `~/compute` and `~/approach` for TurtleBot-only tests. |
-| `so101_arm_planner` | IK with `/compute_ik` (group `manipulator`, link `gripper_frame_link`), then moves through FollowJointTrajectory. Services: `~/compute_ik`, `~/move_to_pregrasp`, `~/move_to_grasp`, `~/lift`, `~/place`, `~/scan_pose`, `~/scan_left`, `~/scan_right`, `~/tuck`, `/open_gripper`, `/close_gripper`, `/toggle_gripper`. |
+| `so101_arm_planner` | IK with `/compute_ik` (group `manipulator`, link `gripper_frame_link`), then moves through FollowJointTrajectory. Services: `~/compute_ik`, `~/move_to_pregrasp`, `~/move_to_grasp`, `~/lift`, `~/place`, `~/scan_pose`, `~/scan_left`, `~/scan_right`, `~/carry_pose`, `~/carry_left`, `~/carry_right`, `~/tuck`, `/open_gripper`, `/close_gripper`, `/toggle_gripper`. |
 | `vision_pose_node` | Optional. Takes a pixel centroid `(u, v[, Z])` on `/vision/target_centroid` plus CameraInfo and publishes TF `block`. With no depth, it intersects the pixel ray with the floor. Only needed if a detector publishes pixels instead of the TF. |
-| `fake_block_publisher` | Testing. Publishes a fake `block` TF in `map`. |
+| `person_detector_node` | YOLO-World with the prompt "person" (a subclass of `block_perception`'s `yolo_world_node`, params `config/person_detector.yaml`). Publishes TF `person`, localized from the **top of the box** on a head-height plane (`person_height`), since the carry-pose camera rarely sees feet. Debug image `/person_detector/yolo_debug_image`. Needs `ultralytics`. |
+| `fake_block_publisher` | Testing. Publishes a fake `block` TF in `map` (or any `child_frame`, e.g. `person`). |
 
 Helpers (no ROS nodes): `geometry.py` (standoff and grasp math), `block_locator.py` (stable block position from TF), `nav_client.py`, `nav2_params.py` (patches the Nav2 params).
 
@@ -66,6 +67,9 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | `scan_joints` | `pipeline.yaml` | Close-up view before grasping: the wrist camera must look **down** at the floor past the gripper. |
 | `search_pan_offset`, `search_turn_rad` | `pipeline.yaml` | The camera views should overlap a little: pan the arm by hand and watch the debug image. |
 | `turn_min_angular` | `pipeline.yaml` | The lowest `/cmd_vel` turn rate at which the robot still actually turns. |
+| `carry_joints` | `pipeline.yaml` | Holds the object after the grasp and while driving. Default: wrist above the shoulder (balanced), camera ~0.37 m up and **20° up**, looking back. The held object always covers the centre-right of the image (the camera is on the gripper); left/right views pan by `carry_pan_offset`. `wrist_flex` 0.60 tilts the camera 14° instead. `test/test_carry_pose.py` checks it against the URDF. |
+| `deliver_to`, `person_standoff`, `handover_wait_sec` | `pipeline.yaml` | `person` (default) or `start`. Stand 1.5-4 m behind the robot's arm side; watch `/person_detector/yolo_debug_image`. |
+| `person_height` | `mission.launch.py` arg | Head-height plane for the person estimate (default 1.65 m; 10 cm off ≈ 0.2 m range error at 3 m). |
 | `tuck_joints` | `pipeline.yaml` | The arm must stay below the LiDAR (about 0.17 m). Otherwise use the LiDAR filter. |
 | `object_diameter` | `mission.launch.py` arg | The target's height (default 0.10, the plushie's estimated size; confirm with a ruler). It sets the vision floor plane, the grasp height and the place height. |
 | `table_clearance`, `pre_grasp_clearance` | `pipeline.yaml` | `z_obj` is the ball's center. The default −0.025 stabs the fingertips 2.5 cm below the plush's center. The IK link is at the fingertips (`gripper_length: 0`). |
@@ -107,4 +111,5 @@ colcon test --packages-select mobile_manipulation   # or: python -m pytest test
 ```
 - `test_geometry.py` checks the parking math (front and back mounts), the grasp orientation, the floor clearance limit, and the outlier rejection.
 - `test_pipeline_math.py` checks the back-projection, the floor-ray depth, the standoff formula, the wrist heights, the turn controller, and the search order.
+- `test_carry_pose.py` checks every arm pose against the URDF joint limits and, by forward kinematics, that the carry pose looks back and up, keeps the wrist over the shoulder, the object inside the footprint and the elbow above the LiDAR.
 - `test_nav2_params.py` checks the footprint, tolerances, reversing, scan topic, and AMCL initial pose.

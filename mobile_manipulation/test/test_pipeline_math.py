@@ -89,6 +89,47 @@ def test_search_plan_modes():
     assert search_plan(5, use_arm=True, use_base=False) == [["scan_left"], ["scan_right"]]
 
 
+def test_search_plan_carry_views_for_the_person_search():
+    plan = search_plan(5, True, True, center="carry_pose", left="carry_left",
+                       right="carry_right")
+    assert plan[:3] == [["carry_left"], ["carry_right"], ["carry_pose", "turn"]]
+    assert sum(a.count("turn") for a in plan) == 5
+    assert not any(a in ("search_pose", "scan_left", "scan_right") for v in plan for a in v)
+    # nav_only: only base turns, whatever the view names
+    assert search_plan(5, False, True, center="carry_pose") == [["turn"]] * 5
+
+
+def test_person_anchor_is_the_box_top_centre():
+    from mobile_manipulation.geometry import person_anchor
+    assert person_anchor((100, 40, 200, 350)) == pytest.approx((150.0, 40.0))
+    assert person_anchor((100, 40, 200, 350, 0.9)) == pytest.approx((150.0, 40.0))  # + conf
+
+
+def test_person_anchor_rejects_a_cut_off_head():
+    from mobile_manipulation.geometry import person_anchor
+    assert person_anchor((100, 2, 200, 350), margin=5) is None
+    assert person_anchor((100, 5, 200, 350), margin=5) == pytest.approx((150.0, 5.0))
+
+
+def test_head_anchor_ray_gives_the_person_distance():
+    # Camera 0.37 m up, level optical axis along +x of the floor frame; the head
+    # (1.65 m) of a person 3 m away is seen 23 deg up -> depth along the axis 3 m.
+    fx = fy = 400.0
+    cx, cy = 320.0, 180.0
+    # optical frame (x right, y down, z fwd) -> floor frame (x fwd, y left, z up)
+    R = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
+    v = cy - fy * (1.65 - 0.37) / 3.0
+    z = depth_from_plane(cx, v, fx, fy, cx, cy, R, np.array([0.0, 0.0, 0.37]), 1.65)
+    assert z == pytest.approx(3.0)
+
+
+def test_person_goal_is_front_first_at_person_standoff():
+    # The person is approached facing them (positive distance), not backed into.
+    x, y, yaw = standoff_along_line((3.0, 0.0), (0.0, 0.0), 0.9)
+    assert (x, y) == pytest.approx((2.1, 0.0))
+    assert yaw == pytest.approx(0.0)
+
+
 def test_facing_yaw_front_and_back():
     from mobile_manipulation.geometry import facing_yaw
     # Target straight +x of the robot.
