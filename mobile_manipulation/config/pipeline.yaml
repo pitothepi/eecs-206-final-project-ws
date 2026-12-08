@@ -58,8 +58,9 @@ state_machine:
     final_approach_speed: 0.05            # m/s for step 3
     min_final_approach: 0.02              # m: skip step 3 if already this close to d_standoff
 
-    # Grasp check: gripper joint after closing. Empty jaw closes past this.   TUNE
-    verify_grasp: true
+    # Grasp check: gripper joint after closing. Empty jaw closes past this.
+    # Off for the plushie: the jaw smushes it and closes fully either way.
+    verify_grasp: false
     object_diameter: 0.10                 # plushie ~10 cm, unmeasured; RViz marker size (mission.launch overrides)
     gripper_empty_threshold: -0.6
 
