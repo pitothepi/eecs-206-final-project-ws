@@ -29,6 +29,7 @@ successful, and the state fails on a False result or a per-step timeout.
                       pose); not seen -> skip step 3 rather than drive in blind
                    2c. Spin again to face the re-measured block (within
                       turn_tolerance: BackUp is straight)
+                   4. check: re-measure (scan pose), re-aim, back up the remainder
                    3. Nav2 BackUp (arm on back) / DriveOnHeading (front) straight
                       in until base_footprint is d_standoff from the block
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
@@ -448,7 +449,7 @@ class StateMachine(Node):
             return out
         return (label, start, timeout * (1 + max(self.face_retries, 0)))
 
-    def _remeasure_block(self):
+    def _remeasure_block(self, views=("approach_pose", "scan_pose"), label="re-measure"):
         """Step 2b: measure the block again from the staging pose before driving in.
 
         The search estimate comes from a nearly level camera, where 1 deg of camera
@@ -457,8 +458,6 @@ class StateMachine(Node):
         (floor ~0.4-1.4 m behind the robot), then scan_pose (~0.35-0.9 m). Not seen
         from either: _remeasured stays False and the final approach is skipped.
         """
-        views = ["approach_pose", "scan_pose"]
-
         def start():
             self._remeasured = False
             if not self._use_arm:
@@ -471,7 +470,7 @@ class StateMachine(Node):
 
             def look(i):
                 if i >= len(views):
-                    self.get_logger().warn("re-measure: block not seen from staging")
+                    self.get_logger().warn(f"{label}: block not seen")
                     finish(True)
                     return
                 client = self._srv[views[i]]
@@ -482,7 +481,7 @@ class StateMachine(Node):
 
                 def moved(f):
                     if not self._ok(f.result()):
-                        self.get_logger().error(f"re-measure: {views[i]} failed")
+                        self.get_logger().error(f"{label}: {views[i]} failed")
                         finish(False)
                         return
                     self._collect_block(lambda center: seen(center, i))
@@ -497,13 +496,13 @@ class StateMachine(Node):
                 self._block_map = np.asarray(center)
                 self._remeasured = True
                 self.get_logger().info(
-                    f"re-measure ({views[i]}): block at ({center[0]:.2f}, {center[1]:.2f}), "
-                    f"{shift:.2f} m from the search estimate")
+                    f"{label} ({views[i]}): block at ({center[0]:.2f}, {center[1]:.2f}), "
+                    f"{shift:.2f} m from the previous estimate")
                 finish(True)
 
             look(0)
             return out
-        return ("re-measure block", start,
+        return (label, start,
                 len(views) * (self.arm_timeout + self.perceive_timeout) + 5.0)
 
     def _collect_block(self, done):
@@ -542,7 +541,7 @@ class StateMachine(Node):
                 end(None)
         state["timer"] = self.create_timer(0.1, poll)
 
-    def _final_approach(self):
+    def _final_approach(self, label="final approach"):
         """Step 3: straight in (BackUp for a back-mounted arm) until d_standoff from the block."""
         back = self._standoff.arm_on_back
         client, cls = (self._backup_ac, BackUp) if back else (self._drive_ac, DriveOnHeading)
@@ -550,16 +549,16 @@ class StateMachine(Node):
         def make_goal():
             if self._use_arm and not self._remeasured:
                 self.get_logger().warn(
-                    "final approach: skipped, block not re-measured from staging "
+                    f"{label}: skipped, block not re-measured from staging "
                     "(won't back up on the long-range estimate)")
                 return True
-            pose = self._robot_map_pose("final approach")
+            pose = self._robot_map_pose(label)
             if pose is None:
                 return None
             dist = math.hypot(self._block_map[0] - pose[0], self._block_map[1] - pose[1])
             travel = dist - self._standoff.d_standoff
             self.get_logger().info(
-                f"final approach: block {dist:.2f} m away, "
+                f"{label}: block {dist:.2f} m away, "
                 f"{'backing up' if back else 'driving'} {travel:.2f} m")
             if travel < self.min_final_approach:
                 return True
@@ -568,7 +567,7 @@ class StateMachine(Node):
                             time_allowance=self._duration(travel / speed + 10.0))
             goal.target.x = float(travel)  # BackUp takes a positive distance and drives backward
             return goal
-        return self._action("final approach", client, make_goal, self.nav_timeout)
+        return self._action(label, client, make_goal, self.nav_timeout)
 
     def _wait(self, label, seconds):
         """Step: non-blocking pause."""
@@ -777,6 +776,12 @@ class StateMachine(Node):
             self._remeasure_block(),                             # 2b. look again, up close
             self._spin_to_face_block("re-aim", self.turn_tol),     # 2c. face the new estimate
             self._final_approach(),                              # 3. straight in
+            # 4. Close the loop: one open-loop BackUp landed 0.1-0.2 m short (approach
+            # view range error and/or wheel slip). Look again from close up, where the
+            # estimate is best, re-aim and back up the remainder.
+            self._remeasure_block(("scan_pose",), "check"),
+            self._spin_to_face_block("re-aim 2", self.turn_tol),
+            self._final_approach("final correction"),
         ], after=self._compute_arm_ik)
 
     def _compute_arm_ik(self):
