@@ -28,7 +28,7 @@ moveit_simple_controller_manager:
     default: true
 
   follower/gripper_controller:
-    type: ParallelGripperCommand
+    type: GripperCommand
     joints:
       - gripper
     action_ns: gripper_cmd

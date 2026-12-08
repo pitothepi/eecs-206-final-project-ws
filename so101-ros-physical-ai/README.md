@@ -423,7 +423,7 @@ pixi run bridge   # in another (after sourcing ROS)
 
 ### MoveIt 2 (Follower)
 
-MoveIt 2 is configured with dedicated ros2_control controllers for the follower arm: a `FollowJointTrajectory` controller for the 5-DOF arm and a `ParallelGripperCommand` controller for the gripper, enabling OMPL-based motion planning with independent gripper control.
+MoveIt 2 is configured with dedicated ros2_control controllers for the follower arm: a `FollowJointTrajectory` controller for the 5-DOF arm and a `GripperCommand` controller (`position_controllers/GripperActionController`, available on Humble and Jazzy) for the gripper, enabling OMPL-based motion planning with independent gripper control.
 
 ```bash
 ros2 launch so101_bringup follower_moveit_demo.launch.py
