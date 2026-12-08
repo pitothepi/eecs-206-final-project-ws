@@ -57,6 +57,16 @@ def test_top_down_tool_z_points_down_and_follows_pan():
         assert R[:, 0] == pytest.approx([-math.cos(phi), -math.sin(phi), 0.0], abs=1e-9)
 
 
+def test_top_down_tilt_leans_outward():
+    for xy in [(0.3, 0.0), (0.3, 0.1), (0.2, -0.2)]:
+        phi = math.atan2(xy[1], xy[0])
+        for tilt in (0.0, math.radians(15), math.radians(45)):
+            z = quat_to_matrix(top_down_quat(xy, tilt=tilt))[:, 2]
+            assert z == pytest.approx([math.sin(tilt) * math.cos(phi),
+                                       math.sin(tilt) * math.sin(phi),
+                                       -math.cos(tilt)], abs=1e-9)
+
+
 def test_grasp_targets_respect_floor_clearance():
     pre, grasp, _ = grasp_targets(
         (0.2, 0.0, -0.10), floor_z=-0.10, pregrasp_height=0.08,

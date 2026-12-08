@@ -69,6 +69,7 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | `tuck_joints` | `pipeline.yaml` | The arm must stay below the LiDAR (about 0.17 m). Otherwise use the LiDAR filter. |
 | `object_diameter` | `mission.launch.py` arg | The target's height (default 0.10, the plushie's estimated size; confirm with a ruler). It sets the vision floor plane, the grasp height and the place height. |
 | `table_clearance`, `pre_grasp_clearance` | `pipeline.yaml` | `z_obj` is the ball's center. The default −0.01 puts the fingertips just below the widest part. The IK link is at the fingertips (`gripper_length: 0`). |
+| `grasp_tilts_deg` | `pipeline.yaml` | Approach tilts tried in order (default 0, 15, 30, 45 deg from straight down, leaning away from the arm). Straight down reaches ~0.25-0.3 m from the arm base; 30 deg ~0.36 m, 45 deg ~0.40 m (pick_ik, 5 cm pre-grasp). Applies to place too. |
 | `gripper_open` | `pipeline.yaml` | The jaws must open wider than the ball (default 1.5, the SRDF "open"). |
 | `vision_max_range` | `mission.launch.py` arg | How far away the ball can be detected (default 2.5 m; the vision team's own default is 1.5). Lower it if far-away yellow things cause false detections. |
 | Yellow HSV range | `vision/config/block_pose.yaml` or `vision_params:=` | Look at `/block_detector/debug_image`: only the ball should light up. Raise the upper hue to about 40 if a greenish-yellow ball is only partly detected. |
