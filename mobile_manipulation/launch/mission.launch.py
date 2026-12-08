@@ -28,7 +28,8 @@ Starts:
     initial pose.
   - image_transport republisher /follower/image_raw/compressed -> /follower/image_relay
     (never pull the Pi's raw 1080p over Wi-Fi).
-  - block_perception/block_pose_node (TF ``block``, floor plane in vision_target_frame).
+  - block_perception/block_pose_node, or yolo_world_node with detector:=yolo
+    (TF ``block``, floor plane in vision_target_frame).
   - move_group (so101_moveit_config) for /compute_ik.
   - so101_arm_planner + state_machine with config/pipeline.yaml, and RViz.
 """
@@ -105,22 +106,35 @@ def _setup(context):
                 remappings=[("in/compressed", "/follower/image_raw/compressed"),
                             ("out", image_topic)],
             ))
-        # Yellow ball: the vision team's default config (hue 20-35). Pass
-        # vision_params:=<file> to use another one (e.g. block_pose_green.yaml).
+        # detector:=hsv  -> block_pose_node, color threshold (config/block_pose.yaml,
+        #                   yellow hue 20-35; e.g. vision_params:=.../block_pose_green.yaml)
+        # detector:=yolo -> yolo_world_node, YOLO-World text prompt (config/yolo_world.yaml;
+        #                   needs `pip install ultralytics`, best on a GPU)
+        # Both publish the same ``block`` TF, so only one ever runs.
+        detector = lc("detector").lower() or "hsv"
+        if detector not in ("hsv", "yolo"):
+            raise RuntimeError(f"detector:={detector}: use hsv or yolo")
+        node_name = "yolo_world_node" if detector == "yolo" else "block_pose_node"
         vision_params = lc("vision_params") or os.path.join(
-            get_package_share_directory("block_perception"), "config", "block_pose.yaml")
+            get_package_share_directory("block_perception"), "config",
+            "yolo_world.yaml" if detector == "yolo" else "block_pose.yaml")
+        overrides = {
+            "image_topic": image_topic,
+            "camera_info_topic": "/follower/camera_info",
+            "target_frame": "base_link" if bench else lc("vision_target_frame"),
+            "block_height": diameter,  # plane at diameter/2 = ball center
+            # Search range: the vision team's default is 1.5 m. Far positions are
+            # rougher, but stage 4 re-measures the ball up close before grasping.
+            "max_range_m": float(lc("vision_max_range")),
+        }
+        if detector == "yolo":
+            # Absolute path: a bare name makes ultralytics download it into the cwd.
+            overrides["model_path"] = os.path.expanduser(lc("yolo_model"))
+            if lc("yolo_target"):
+                overrides["target_class"] = lc("yolo_target")
         actions.append(Node(
-            package="block_perception", executable="block_pose_node", name="block_pose_node",
-            output="screen",
-            parameters=[vision_params, sim, {
-                "image_topic": image_topic,
-                "camera_info_topic": "/follower/camera_info",
-                "target_frame": "base_link" if bench else lc("vision_target_frame"),
-                "block_height": diameter,  # plane at diameter/2 = ball center
-                # Search range: the vision team's default is 1.5 m. Far positions are
-                # rougher, but stage 4 re-measures the ball up close before grasping.
-                "max_range_m": float(lc("vision_max_range")),
-            }],
+            package="block_perception", executable=node_name, name=node_name,
+            output="screen", parameters=[vision_params, sim, overrides],
         ))
 
     # --- MoveIt (bench: follower_moveit_demo already runs move_group) --------
@@ -204,7 +218,10 @@ def generate_launch_description():
         ("scan_topic", "", "Nav2 scan topic (empty: scan_filtered if use_scan_filter else scan)"),
         ("vision_target_frame", "base_footprint", "floor-plane frame for block_pose_node"),
         ("object_diameter", "0.065", "target ball diameter (m); tennis-ball size"),
-        ("vision_params", "", "block_pose_node params (default: yellow block_pose.yaml)"),
+        ("detector", "hsv", "hsv (block_pose_node) | yolo (yolo_world_node, needs ultralytics)"),
+        ("yolo_target", "", "YOLO-World text prompt, e.g. 'yellow plush toy' (empty = yolo_world.yaml)"),
+        ("yolo_model", "~/models/yolov8s-worldv2.pt", "YOLO-World weights (downloaded here if missing)"),
+        ("vision_params", "", "detector params (default: block_pose.yaml / yolo_world.yaml)"),
         ("vision_max_range", "2.5", "ignore detections farther than this from the robot (m)"),
         ("pipeline_params", "", "params file (default: config/pipeline.yaml)"),
     ]
