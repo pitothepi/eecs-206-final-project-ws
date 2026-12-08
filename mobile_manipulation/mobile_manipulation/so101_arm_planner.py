@@ -32,6 +32,7 @@ Services (all std_srvs/Trigger):
     ~/move_to_pregrasp ~/move_to_grasp ~/lift ~/place ~/scan_pose ~/tuck
     ~/search_pose ~/scan_left ~/scan_right   (search views: level camera, panned)
     ~/approach_pose                          (re-measure from staging, 35 deg down)
+    ~/carry_pose ~/carry_left ~/carry_right  (hold the object up; camera 20 deg up, panned)
     /open_gripper /close_gripper /toggle_gripper
 """
 
@@ -124,6 +125,10 @@ class So101ArmPlanner(Node):
         self.approach_joints = list(p("approach_joints", [-0.54, -0.5, 0.1, 1.06, 0.0]).value)
         # Search: look left/right by panning the search pose (shoulder_pan = joint 0).
         self.search_pan_offset = float(p("search_pan_offset", 0.6).value)
+        # Carry: hold the object up after the grasp, wrist above the shoulder, camera
+        # 20 deg up so it can look for a person (see pipeline.yaml).
+        self.carry_joints = list(p("carry_joints", [-0.43, -0.95, 0.05, 0.50, 0.0]).value)
+        self.carry_pan_offset = float(p("carry_pan_offset", 0.6).value)
 
         self.gripper_open = float(p("gripper_open", 1.5).value)
         self.gripper_closed = float(p("gripper_closed", -0.95).value)
@@ -173,8 +178,15 @@ class So101ArmPlanner(Node):
         srv("~/search_pose", lambda: self._result(self.execute(self.search_joints), "search pose"))
         srv("~/approach_pose", lambda: self._result(self.execute(self.approach_joints),
                                                     "approach pose"))
-        srv("~/scan_left", lambda: self._result(self.execute(self._panned_scan(+1)), "scan left"))
-        srv("~/scan_right", lambda: self._result(self.execute(self._panned_scan(-1)), "scan right"))
+        srv("~/scan_left", lambda: self._result(self.execute(
+            self._panned(self.search_joints, +1, self.search_pan_offset)), "scan left"))
+        srv("~/scan_right", lambda: self._result(self.execute(
+            self._panned(self.search_joints, -1, self.search_pan_offset)), "scan right"))
+        srv("~/carry_pose", lambda: self._result(self.execute(self.carry_joints), "carry pose"))
+        srv("~/carry_left", lambda: self._result(self.execute(
+            self._panned(self.carry_joints, +1, self.carry_pan_offset)), "carry left"))
+        srv("~/carry_right", lambda: self._result(self.execute(
+            self._panned(self.carry_joints, -1, self.carry_pan_offset)), "carry right"))
         srv("~/tuck", lambda: self._result(self.execute(self.tuck_joints), "tucked"))
         srv("/open_gripper", lambda: self._result(self.set_gripper(self.gripper_open), "opened"))
         srv("/close_gripper", lambda: self._result(self.set_gripper(self.gripper_closed), "closed"))
@@ -372,9 +384,10 @@ class So101ArmPlanner(Node):
         ok = self.execute(pre) and self.execute(place)
         return self._result(ok, "at place pose (now open the gripper)")
 
-    def _panned_scan(self, direction: int) -> List[float]:
-        joints = list(self.search_joints)
-        joints[0] += direction * self.search_pan_offset  # +pan turns the arm left
+    @staticmethod
+    def _panned(base: List[float], direction: int, offset: float) -> List[float]:
+        joints = list(base)
+        joints[0] += direction * offset  # +pan turns the arm left
         return joints
 
     def _toggle_gripper(self):

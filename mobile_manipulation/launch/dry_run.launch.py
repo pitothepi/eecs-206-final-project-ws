@@ -48,6 +48,7 @@ def generate_launch_description():
             "initial_pose": "[-2.0, -0.5, 0.0]",
             "fake_block_xy": PythonExpression(["'[", lc("block_x"), ", ", lc("block_y"), "]'"]),
             "drop_pose": PythonExpression(["'[", lc("drop_x"), ", ", lc("drop_y"), ", 0.0]'"]),
+            "fake_person_xy": lc("fake_person_xy"),
             "arm_on_back": PythonExpression(["'true' if "] + back + [" else 'false'"]),
         }.items(),
     )
@@ -62,6 +63,9 @@ def generate_launch_description():
         DeclareLaunchArgument("block_y", default_value="0.5"),
         DeclareLaunchArgument("drop_x", default_value="0.55"),
         DeclareLaunchArgument("drop_y", default_value="-0.55"),
+        DeclareLaunchArgument("fake_person_xy", default_value="[0.55, 0.55]",
+                              description="fake person TF in map; \"\" = nobody (falls "
+                                          "back to the drop-off pose)"),
         DeclareLaunchArgument("mount_x", default_value="-0.12"),
         DeclareLaunchArgument("mount_yaw", default_value="3.14159",
                               description="3.14159 = back-mounted arm (default), 0.0 = front"),

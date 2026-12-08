@@ -1,7 +1,9 @@
 """Central master state machine (asynchronous).
 
     IDLE -> PERCEIVE_OBJECT -> COMPUTE_STANDOFF -> NAV2_APPROACH -> COMPUTE_ARM_IK
-         -> EXECUTE_GRASP -> NAV2_DELIVER -> IDLE          (any failure -> FAILED -> IDLE)
+         -> EXECUTE_GRASP -> FIND_PERSON -> APPROACH_PERSON -> HANDOVER -> IDLE
+                          (deliver_to: start, or no person found -> NAV2_DELIVER -> IDLE)
+                                                    (any failure -> FAILED -> IDLE)
 
 Fully asynchronous: a 10 Hz timer advances the machine. Every action / service
 call is started with *_async and its future is polled on later ticks, so no
@@ -33,7 +35,17 @@ successful, and the state fails on a False result or a per-step timeout.
                    3. Nav2 BackUp (arm on back) / DriveOnHeading (front) straight
                       in until base_footprint is d_standoff from the block
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
-  EXECUTE_GRASP    /open_gripper, pre-grasp, grasp, /close_gripper, lift, check, tuck
+  EXECUTE_GRASP    /open_gripper, pre-grasp, grasp, /close_gripper, lift, check,
+                   carry pose (object held up, camera 20 deg up, looking back)
+  FIND_PERSON      (deliver_to: person) look for TF ``person`` from the carry pose:
+                   carry, carry left, carry right, turn the base ~60 deg, repeat
+                   (person_search_turns). Nobody found -> NAV2_DELIVER instead.
+  APPROACH_PERSON  NavigateToPose to person_standoff from the person, FACING them
+                   (front first: the LiDAR's back window is filtered, so never back
+                   up toward a person), Spin so the arm side points at them, look
+                   again and re-aim.
+  HANDOVER         hold the object out for handover_wait_sec (~/release ends it
+                   early), /open_gripper, tuck [, return to start if return_home]
   NAV2_DELIVER     NavigateToPose to drop_pose (or the start pose if drop_at_start),
                    ~/place, /open_gripper, lift, tuck
                    [, return to start if return_home and not drop_at_start]
@@ -50,6 +62,7 @@ open/close is used here because toggling is unsafe if a step was retried.
 
     ros2 service call /state_machine/start  std_srvs/srv/Trigger
     ros2 service call /state_machine/cancel std_srvs/srv/Trigger
+    ros2 service call /state_machine/release std_srvs/srv/Trigger   # HANDOVER: let go now
     ros2 topic echo /state_machine/state
 """
 
@@ -90,6 +103,9 @@ class S(Enum):
     COMPUTE_ARM_IK = 4
     EXECUTE_GRASP = 5
     NAV2_DELIVER = 6
+    FIND_PERSON = 7
+    APPROACH_PERSON = 8
+    HANDOVER = 9
     FAILED = 99
 
 
@@ -142,6 +158,18 @@ class StateMachine(Node):
         self.staging_distance = float(p("staging_distance", 0.7).value)
         self.final_approach_speed = float(p("final_approach_speed", 0.05).value)
         self.min_final_approach = float(p("min_final_approach", 0.02).value)
+        # Deliver to a person (TF person_frame from person_detector_node) or to the
+        # drop-off pose (deliver_to: start, the original behaviour).
+        self.deliver_to = p("deliver_to", "person").value
+        if self.deliver_to not in ("person", "start"):
+            raise ValueError(f"deliver_to must be person or start, got '{self.deliver_to}'")
+        self.person_frame = p("person_frame", "person").value
+        self.person_standoff = float(p("person_standoff", 0.9).value)
+        self.person_search_turns = int(p("person_search_turns", 5).value)
+        self.person_samples = int(p("person_samples", 3).value)
+        self.person_max_spread = float(p("person_max_spread", 0.3).value)
+        self.person_look_sec = float(p("person_look_sec", 4.0).value)
+        self.handover_wait = float(p("handover_wait_sec", 5.0).value)
         arm_ns = p("arm_planner_ns", "/so101_arm_planner").value.rstrip("/")
 
         self._tf_buffer = Buffer()
@@ -169,6 +197,9 @@ class StateMachine(Node):
             "lift": cli(f"{arm_ns}/lift"),
             "place": cli(f"{arm_ns}/place"),
             "tuck": cli(f"{arm_ns}/tuck"),
+            "carry_pose": cli(f"{arm_ns}/carry_pose"),
+            "carry_left": cli(f"{arm_ns}/carry_left"),
+            "carry_right": cli(f"{arm_ns}/carry_right"),
             "open": cli(p("open_gripper_srv", "/open_gripper").value),
             "close": cli(p("close_gripper_srv", "/close_gripper").value),
         }
@@ -182,6 +213,7 @@ class StateMachine(Node):
         self._cmd_vel_pub = self.create_publisher(Twist, p("cmd_vel_topic", "/cmd_vel").value, 10)
         self.create_service(Trigger, "~/start", self._srv_start)
         self.create_service(Trigger, "~/cancel", self._srv_cancel)
+        self.create_service(Trigger, "~/release", self._srv_release)
 
         self.state = S.IDLE
         self._steps = deque()
@@ -196,6 +228,10 @@ class StateMachine(Node):
         self._home = None
         self._search = deque()
         self._search_total = 0
+        self._person_map = None
+        self._person_search = deque()
+        self._person_search_total = 0
+        self._release_now = None    # callable that ends the HANDOVER wait early
         self._turn_target = None    # yaw in odom_frame while turning
         self._turn_future = None
         self._publish("IDLE")
@@ -213,7 +249,8 @@ class StateMachine(Node):
         self._publish_markers(text)
 
     def _publish_markers(self, text):
-        """Yellow sphere = target ball, blue arrow = standoff goal, white text = state."""
+        """Yellow sphere = target ball, blue arrow = standoff goal, white text = state,
+        green cylinder = person."""
         stamp = self.get_clock().now().to_msg()
         markers = []
 
@@ -240,6 +277,16 @@ class StateMachine(Node):
             m.scale.x, m.scale.y, m.scale.z = 0.25, 0.04, 0.04
             m.color.b = 1.0
             markers.append(m)
+        if self._person_map is not None:
+            # person TF z is the head-height plane the detector used
+            h = float(self._person_map[2]) if self._person_map[2] > 0.5 else 1.7
+            m = marker(3, Marker.CYLINDER, self.map_frame)
+            m.pose.position.x, m.pose.position.y = (float(v) for v in self._person_map[:2])
+            m.pose.position.z = h / 2.0
+            m.scale.x = m.scale.y = 0.3
+            m.scale.z = h
+            m.color.g, m.color.a = 1.0, 0.6
+            markers.append(m)
         m = marker(2, Marker.TEXT_VIEW_FACING, self.robot_frame)
         m.pose.position.z = 0.5
         m.scale.z = 0.08
@@ -261,6 +308,8 @@ class StateMachine(Node):
         self._cancel_nav()
         self._stop_turn(False)
         self._search.clear()
+        self._person_search.clear()
+        self._release_now = None
         if self._use_arm and self._srv["tuck"].service_is_ready():
             self._srv["tuck"].call_async(Trigger.Request())  # best effort, not awaited
         self.state, self._steps, self._pending, self._sampling = S.IDLE, deque(), None, False
@@ -373,8 +422,10 @@ class StateMachine(Node):
         t, q = tf.transform.translation, tf.transform.rotation
         return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
 
-    def _spin_to_face_block(self, label="face block", tolerance=None):
+    def _spin_to_face_block(self, label="face block", tolerance=None, target=None):
         """Step 2: Nav2 Spin so the arm side points at the block from where we stopped.
+
+        target: callable -> map xy to face (default the block; e.g. the person).
 
         If Spin aborts (e.g. "Collision Ahead": something in the local costmap
         within the footprint's turning circle), re-check the heading: within
@@ -384,12 +435,14 @@ class StateMachine(Node):
         tighter: BackUp is straight, so heading error becomes sideways offset).
         """
         tol = self.face_tol if tolerance is None else tolerance
+        if target is None:
+            target = lambda: self._block_map  # noqa: E731
 
         def face_delta():
             pose = self._robot_map_pose(label)
             if pose is None:
                 return None
-            want = facing_yaw(pose[:2], self._block_map[:2], self._standoff.arm_on_back)
+            want = facing_yaw(pose[:2], target()[:2], self._standoff.arm_on_back)
             return wrap_angle(want - pose[2])
 
         def make_goal():
@@ -487,7 +540,7 @@ class StateMachine(Node):
                         self.get_logger().error(f"{label}: {views[i]} failed")
                         finish(False)
                         return
-                    self._collect_block(lambda center: seen(center, i))
+                    self._collect(self.block_frame, lambda center: seen(center, i))
                 client.call_async(Trigger.Request()).add_done_callback(moved)
 
             def seen(center, i):
@@ -508,11 +561,14 @@ class StateMachine(Node):
         return (label, start,
                 len(views) * (self.arm_timeout + self.perceive_timeout) + 5.0)
 
-    def _collect_block(self, done):
-        """Sample fresh ``block`` TFs (stamped after this call) for perceive_timeout;
-        done(center or None) with the robust center of perceive_samples samples."""
+    def _collect(self, frame, done, n=None, max_spread=None, timeout=None):
+        """Sample fresh ``frame`` TFs in map (stamped after this call) for timeout
+        (default perceive_timeout); done(center or None) with the robust center of
+        n samples (default perceive_samples) that agree within max_spread."""
+        n = self.perceive_samples if n is None else n
+        max_spread = self.perceive_max_spread if max_spread is None else max_spread
         start_ns = self.get_clock().now().nanoseconds
-        deadline = time.monotonic() + self.perceive_timeout
+        deadline = time.monotonic() + (self.perceive_timeout if timeout is None else timeout)
         samples, stamps, state = [], set(), {"timer": None}
 
         def end(center):
@@ -526,7 +582,7 @@ class StateMachine(Node):
             if state["timer"] is None:
                 return
             try:
-                tf = self._tf_buffer.lookup_transform(self.map_frame, self.block_frame, Time())
+                tf = self._tf_buffer.lookup_transform(self.map_frame, frame, Time())
                 stamp = Time.from_msg(tf.header.stamp).nanoseconds
                 if stamp > start_ns and stamp not in stamps:
                     stamps.add(stamp)
@@ -534,8 +590,8 @@ class StateMachine(Node):
                     samples.append((t.x, t.y, t.z))
             except TransformException:
                 pass
-            if len(samples) >= self.perceive_samples:
-                center, _ = robust_center(samples, self.perceive_max_spread)
+            if len(samples) >= n:
+                center, _ = robust_center(samples, max_spread)
                 if center is not None:
                     end(center)
                     return
@@ -695,7 +751,7 @@ class StateMachine(Node):
                 after()
 
     def _start(self):
-        self._block_map = self._standoff_goal = self._home = None
+        self._block_map = self._standoff_goal = self._home = self._person_map = None
         self._remeasured = False
         if not self._use_nav:  # arm_only: the block is already in front of the arm
             self._compute_arm_ik()
@@ -815,14 +871,115 @@ class StateMachine(Node):
                 self._call("pregrasp"), self._call("grasp"),
                 self._call("close"), self._call("lift"),
                 self._check("verify_grasp", self._holding_block),
-                self._call("tuck"),
+                self._call("carry_pose"),  # hold it up (not tuck): camera can look for a person
             ]
-        self._enter(S.EXECUTE_GRASP, steps, after=self._deliver)
+        self._enter(S.EXECUTE_GRASP, steps, after=self._after_grasp)
+
+    def _after_grasp(self):
+        if self.deliver_to == "person" and self._use_nav:
+            self._find_person()
+        else:
+            self._deliver()
+
+    # ------------------------------------------------------ deliver to a person
+    def _look_person(self, label="look for person"):
+        """Step: sample the person TF; stores self._person_map if seen. Never fails."""
+        def start():
+            out = Future()
+
+            def seen(center):
+                if center is not None:
+                    self._person_map = np.asarray(center)
+                    self.get_logger().info(
+                        f"{label}: person at ({center[0]:.2f}, {center[1]:.2f})")
+                out.set_result(True)
+            self._collect(self.person_frame, seen, n=self.person_samples,
+                          max_spread=self.person_max_spread, timeout=self.person_look_sec)
+            return out
+        return (label, start, self.person_look_sec + 5.0)
+
+    def _find_person(self):
+        self._person_map = None
+        self._person_search = deque(search_plan(
+            self.person_search_turns, self._use_arm, self._use_nav,
+            center="carry_pose", left="carry_left", right="carry_right"))
+        self._person_search_total = len(self._person_search)
+        self._enter(S.FIND_PERSON, [self._call("carry_pose"), self._look_person()],
+                    after=self._person_found_or_next)
+
+    def _person_found_or_next(self):
+        if self._person_map is not None:
+            self._approach_person()
+            return
+        if not self._person_search:
+            self.get_logger().warn("no person found (searched every direction); "
+                                   "delivering to the drop-off pose instead")
+            self._deliver()
+            return
+        actions = self._person_search.popleft()
+        n = self._person_search_total - len(self._person_search)
+        steps = [self._turn("person search turn", self.search_turn_rad) if a == "turn"
+                 else self._call(a) for a in actions]
+        steps.append(self._look_person())
+        self.get_logger().info(f"Person not in view; search {n}/{self._person_search_total}: "
+                               f"{' + '.join(actions)}")
+        self._enter(S.FIND_PERSON, steps, after=self._person_found_or_next)
+        self._publish(f"FIND_PERSON (search {n}/{self._person_search_total})")
+
+    def _approach_person(self):
+        # Front first, so the LiDAR sees the person (its back window is filtered):
+        # never BackUp toward a person. Then Spin to present the arm side.
+        goal = self._standoff.compute(self._person_map[:2], distance=self.person_standoff,
+                                      face_front=True)
+        if goal is None:
+            self._fail("no robot pose in map (localized?)")
+            return
+        self._standoff_goal = goal
+        person = lambda: self._person_map  # noqa: E731
+        self._enter(S.APPROACH_PERSON, [
+            self._call("carry_pose"),
+            self._nav("approach person", lambda: self._standoff_goal),
+            self._spin_to_face_block("face person", target=person),
+            self._look_person("re-measure person"),
+            self._spin_to_face_block("re-aim person", target=person),
+        ], after=self._handover)
+
+    def _present(self, seconds):
+        """Step: hold the object out for seconds; ~/release ends it early."""
+        def start():
+            out = Future()
+            state = {}
+
+            def done():
+                timer = state.pop("timer", None)
+                if timer is not None:
+                    timer.cancel()
+                    self.destroy_timer(timer)
+                self._release_now = None
+                if not out.done():
+                    out.set_result(True)
+            state["timer"] = self.create_timer(seconds, done)
+            self._release_now = done
+            self.get_logger().info(f"presenting the object; releasing in {seconds:.0f} s "
+                                   "(or call ~/release)")
+            return out
+        return ("present", start, seconds + 5.0)
+
+    def _handover(self):
+        steps = [self._present(self.handover_wait), self._call("open"),
+                 self._wait("let go", 2.0), self._call("tuck")]
+        if self.return_home and self._home is not None:
+            # Same loose "close enough" as the original drop-off at the start pose
+            # (deliver_xy_tolerance): tight Nav2 tolerances make the Burger circle.
+            steps.append(self._nav("home", lambda: self._home,
+                                   close_enough=self.deliver_tolerance or None))
+        self._enter(S.HANDOVER, steps, after=self._done)
 
     def _deliver(self):
         at_start = self.drop_at_start and self._home is not None
         drop = self._home if at_start else tuple(self.drop_pose)
         steps = [
+            self._call("carry_pose"),  # drive holding the object up
             self._nav("deliver", lambda: drop, close_enough=self.deliver_tolerance or None),
             self._call("place"), self._call("open"), self._call("lift"), self._call("tuck"),
         ]
@@ -851,6 +1008,14 @@ class StateMachine(Node):
             return res
         self._fail("canceled by user")
         res.success, res.message = True, "canceled"
+        return res
+
+    def _srv_release(self, _req, res):
+        if self.state != S.HANDOVER or self._release_now is None:
+            res.success, res.message = False, f"not presenting ({self.state.name})"
+            return res
+        self._release_now()
+        res.success, res.message = True, "releasing"
         return res
 
 

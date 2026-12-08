@@ -25,6 +25,18 @@ state_machine:
     # 0 = use Nav2's own tolerances.
     deliver_xy_tolerance: 0.35
     return_home: true
+
+    # After the grasp: person = find a person (TF person_frame, person_detector_node),
+    # park facing them with the arm side, hold the object out, then let go.
+    # No person found after a full circle -> the drop-off above. start = drop-off only.
+    deliver_to: person
+    person_frame: person
+    person_standoff: 0.9                  # m, base_footprint to the person (front first)
+    person_search_turns: 5                # x search_turn_rad: full circle
+    person_samples: 3                     # the detector runs at ~2 Hz
+    person_max_spread: 0.3                # m: people sway; the estimate is rough anyway
+    person_look_sec: 4.0                  # per view
+    handover_wait_sec: 5.0                # hold it out this long (~/release: sooner)
     nav_timeout_sec: 120.0
     arm_step_timeout_sec: 30.0
     nav_only_dwell_sec: 3.0               # nav_only: "pretend grasp" pause
@@ -106,6 +118,17 @@ so101_arm_planner:
     # ~0.27 m up, floor ~0.4-1.4 m behind the robot (then scan_joints if not seen).
     approach_joints: [-0.54, -0.5, 0.1, 1.06, 0.0]
     tuck_joints: [0.0, -1.57, 1.57, 0.75, 0.0]  # SRDF "rest"; TUNE: stay below the LiDAR
+    # Carry pose: holds the object after the grasp and while driving / looking for
+    # a person. Compact and balanced: the wrist sits right above the shoulder, so
+    # the payload is only the gripper length (~0.13 m) out. Elbow ~(-0.11, 0.23 m up)
+    # in base_footprint, behind and above the LiDAR. Camera ~0.37 m up, looking
+    # straight back, 20 deg UP (a standing person's head + torso from ~1.5 m).
+    # Fingertips at x ~ -0.31: the plushie stays inside the footprint (-0.365).
+    # The camera is on the gripper, so the held object always covers the centre-
+    # right of the image; the left third stays clear (carry_left / carry_right pan).
+    # TUNE: wrist_flex 0.60 -> camera 14 deg up instead of 20.
+    carry_joints: [-0.43, -0.95, 0.05, 0.50, 0.0]
+    carry_pan_offset: 0.6                 # rad: carry_left / carry_right pan the carry pose
 
     gripper_open: 1.5                     # SRDF "open"; TUNE: jaws must clear a 6.5 cm ball
     gripper_closed: -0.95                 # fingertips touch at -0.917; a bit past to squeeze
