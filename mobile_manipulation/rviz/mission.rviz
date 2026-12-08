@@ -34,6 +34,27 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /global_costmap/costmap
+    - Class: rviz_default_plugins/Map
+      Enabled: true
+      Name: Local Costmap
+      Alpha: 0.5
+      Color Scheme: costmap
+      Topic:
+        Depth: 1
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /local_costmap/costmap
+    - Class: rviz_default_plugins/Polygon
+      Enabled: true
+      Name: Footprint
+      Color: 0; 255; 0
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /local_costmap/published_footprint
     - Class: rviz_default_plugins/RobotModel
       Enabled: true
       Name: TurtleBot3

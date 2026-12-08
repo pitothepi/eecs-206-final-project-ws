@@ -123,6 +123,11 @@ class StateMachine(Node):
         self.turn_max_w = float(p("turn_max_angular", 0.5).value)
         self.turn_min_w = float(p("turn_min_angular", 0.15).value)
         self.turn_tol = float(p("turn_tolerance", 0.05).value)
+        # "Face block" Spin: Nav2 aborts it if the simulated sweep of the footprint
+        # touches a lethal cell. Within face_tolerance of the target heading counts
+        # as done; otherwise retry from where it stopped up to face_retries times.
+        self.face_tol = float(p("face_tolerance", 0.26).value)
+        self.face_retries = int(p("face_retries", 1).value)
         # Approach: Nav2 to a staging pose, Spin to aim the arm side, then a
         # straight Nav2 BackUp / DriveOnHeading in to d_standoff.
         self.staging_distance = float(p("staging_distance", 0.7).value)
@@ -358,20 +363,79 @@ class StateMachine(Node):
         return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
 
     def _spin_to_face_block(self):
-        """Step 2: Nav2 Spin so the arm side points at the block from where we stopped."""
-        def make_goal():
+        """Step 2: Nav2 Spin so the arm side points at the block from where we stopped.
+
+        If Spin aborts (e.g. "Collision Ahead": something in the local costmap
+        within the footprint's turning circle), re-check the heading: within
+        face_tolerance -> carry on (BackUp and the close-up re-detection absorb a
+        small error); else retry from where it stopped, face_retries times.
+        """
+        def face_delta():
             pose = self._robot_map_pose("face block")
             if pose is None:
                 return None
             want = facing_yaw(pose[:2], self._block_map[:2], self._standoff.arm_on_back)
-            delta = wrap_angle(want - pose[2])
+            return wrap_angle(want - pose[2])
+
+        def make_goal():
+            delta = face_delta()
+            if delta is None:
+                return None
             self.get_logger().info(f"face block: spin {math.degrees(delta):.1f} deg")
             if abs(delta) < self.turn_tol:
                 return True
             # Spin's target_yaw is relative, sign = direction.
             return Spin.Goal(target_yaw=float(delta),
                              time_allowance=self._duration(self.nav_timeout))
-        return self._action("face block", self._spin_ac, make_goal, self.nav_timeout)
+
+        label, spin_start, timeout = self._action(
+            "face block", self._spin_ac, make_goal, self.nav_timeout)
+
+        def start(tries_left=self.face_retries):
+            res = spin_start()
+            if res is True:
+                return True
+            out = Future()
+
+            def finish(ok):
+                if not out.done():
+                    out.set_result(bool(ok))
+
+            def settle(ok):
+                if ok:
+                    finish(True)
+                    return
+                delta = face_delta()
+                if delta is None:
+                    finish(False)
+                    return
+                short = math.degrees(abs(delta))
+                if abs(delta) <= self.face_tol:
+                    self.get_logger().warn(
+                        f"face block: Spin stopped {short:.0f} deg short, within "
+                        f"face_tolerance; continuing")
+                    finish(True)
+                elif tries_left > 0:
+                    self.get_logger().warn(
+                        f"face block: Spin stopped {short:.0f} deg short; retrying "
+                        f"({tries_left} left)")
+                    nxt = start(tries_left - 1)
+                    if isinstance(nxt, bool):
+                        finish(nxt)
+                    else:
+                        nxt.add_done_callback(lambda f: finish(f.result()))
+                else:
+                    self.get_logger().error(
+                        f"face block: Spin stopped {short:.0f} deg short, no retries left "
+                        f"(check the local costmap around the robot)")
+                    finish(False)
+
+            if isinstance(res, bool):  # False: server missing / no pose
+                settle(False)
+            else:
+                res.add_done_callback(lambda f: settle(f.result()))
+            return out
+        return (label, start, timeout * (1 + max(self.face_retries, 0)))
 
     def _final_approach(self):
         """Step 3: straight in (BackUp for a back-mounted arm) until d_standoff from the block."""
