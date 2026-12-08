@@ -98,13 +98,13 @@ class So101ArmPlanner(Node):
 
         self.gripper_length = float(p("gripper_length", 0.0).value)
         self.pre_grasp_clearance = float(p("pre_grasp_clearance", 0.05).value)
-        self.table_clearance = float(p("table_clearance", -0.01).value)
+        self.table_clearance = float(p("table_clearance", -0.025).value)
         self.min_floor_clearance = float(p("min_floor_clearance", 0.01).value)
         self.grasp_base_rotvec = list(p("grasp_base_rotvec", [0.0, math.pi, 0.0]).value)
         # Grasp/place approach tilts to try, in order (deg from straight down,
         # leaning outward). Straight down only reaches ~0.3 m from the arm base.
         self.grasp_tilts = [math.radians(float(t)) for t in
-                            p("grasp_tilts_deg", [0.0, 15.0, 30.0, 45.0]).value]
+                            p("grasp_tilts_deg", [15.0, 30.0, 45.0, 0.0]).value]
         # Gripper rolls to try at each tilt (deg about the approach axis). 0 puts
         # the moving jaw on the far side, useless on a tilted approach. 180 would put
         # it straight toward the robot but needs wrist_roll ~180, past its ~+-160 deg
