@@ -83,10 +83,14 @@ def _setup(context):
             scan_topic=scan_topic,
             initial_pose=initial_pose,
         )
+        # nav2_bringup directly, not turtlebot3_navigation2's navigation2.launch.py:
+        # that one has no use_rviz arg and always opens a second RViz (two
+        # 2D Pose Estimate tools, two windows stacked on top of each other).
         actions.append(IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(tb3_nav, "launch", "navigation2.launch.py")),
+            PythonLaunchDescriptionSource(os.path.join(
+                get_package_share_directory("nav2_bringup"), "launch", "bringup_launch.py")),
             launch_arguments={"map": lc("map"), "params_file": out,
-                              "use_sim_time": lc("use_sim_time"), "use_rviz": "false"}.items(),
+                              "use_sim_time": lc("use_sim_time")}.items(),
         ))
 
     # --- Vision ------------------------------------------------------------
