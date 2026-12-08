@@ -54,7 +54,7 @@ To step through the arm by hand (bench), call the planner services in order: `sc
 ## Before every run: localization
 The state machine won't start without a robot pose in `map`. Click **2D Pose Estimate** in RViz. For repeated trials from a taped start spot, pass `initial_pose:="[x, y, yaw]"` to `mission.launch.py` instead; AMCL then starts there.
 
-**No saved map:** `slam:=true` runs slam_toolbox, which maps as it goes, instead of the saved map and AMCL. The start spot becomes the map origin, so you don't set a pose estimate, and `drop_at_start` drops off at (0, 0). slam_toolbox reads `/scan_filtered`, with the LDS's 3.5 m range and map updates every 1 s; the overrides are in `nav2_params.py`. Unseen space counts as free: the planner may route through a wall it hasn't seen yet, then replan once the wall appears. Save a map you like with `ros2 run nav2_map_server map_saver_cli -f ~/maps/new_map`.
+**No saved map:** `slam:=true` runs slam_toolbox, which maps as it goes, instead of the saved map and AMCL. The start spot becomes the map origin, so you don't set a pose estimate, and `drop_at_start` drops off at (0, 0). slam_toolbox reads `/scan_filtered`, with the LDS-02's 8 m range and map updates every 1 s; the overrides are in `nav2_params.py`. Unseen space counts as free: the planner may route through a wall it hasn't seen yet, then replan once the wall appears. Save a map you like with `ros2 run nav2_map_server map_saver_cli -f ~/maps/new_map`.
 
 ## Tuning checklist (real robot)
 
