@@ -1,23 +1,22 @@
-# INTERIM: the 1920x1080 calibration scaled by 1/3 for 640x360 (that mode is an
-# exact 3x downscale of 1080p, full FOV; distortion coefficients unchanged).
-# Replace with a real 640x360 calibration.
+# Wrist camera, 640x360 (gscam 640x360 YUYV, see so101_gs_cam.yaml).
+# ChArUco intrinsic calibration, so101_camera_calibration, 2026-12-07.
 camera_matrix:
   cols: 3
-  data: [413.0402057896004, 0.0, 326.93028727749675, 0.0, 413.7949246625617, 189.8612898713315, 0.0, 0.0,
-    1.0]
+  data: [410.87160181351084, 0.0, 328.9123913315548, 0.0, 410.9050393199676, 185.90090073765396, 0.0,
+    0.0, 1.0]
   rows: 3
 camera_name: cam_wrist
 distortion_coefficients:
   cols: 5
-  data: [-0.4276311971629118, 0.21766355790230268, -0.0004735825333010123, 0.0031173885400243456, -0.05663430558403134]
+  data: [-0.444303635014943, 0.24543702066174702, 0.0003404974654400406, 0.001053978049635196, -0.07576750653128494]
   rows: 1
 distortion_model: plumb_bob
 image_height: 360
 image_width: 640
 projection_matrix:
   cols: 4
-  data: [350.8240559895833, 0.0, 277.63464025378926, 0.0, 0.0, 413.41178385416663, 189.68518759767176,
-    0.0, 0.0, 0.0, 1.0, 0.0]
+  data: [410.8716018135108, 0.0, 328.9123913315548, 0.0, 0.0, 410.9050393199676, 185.90090073765398, 0.0,
+    0.0, 0.0, 1.0, 0.0]
   rows: 3
 rectification_matrix:
   cols: 3
