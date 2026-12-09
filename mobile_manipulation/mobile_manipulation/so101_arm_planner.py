@@ -39,8 +39,10 @@ import math
 import os
 import struct
 import threading
+import time
 from typing import Dict, List, Optional
 
+import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration as DurationMsg
@@ -53,6 +55,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from moveit_msgs.msg import CollisionObject, PlanningScene
 from moveit_msgs.srv import ApplyPlanningScene
@@ -60,7 +63,7 @@ from shape_msgs.msg import Mesh, MeshTriangle, SolidPrimitive
 from geometry_msgs.msg import Point
 from geometry_msgs.msg import Pose
 from std_srvs.srv import Trigger
-from tf2_ros import Buffer, TransformListener
+from tf2_ros import Buffer, TransformException, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from mobile_manipulation.block_locator import BlockLocator
@@ -178,6 +181,14 @@ class So101ArmPlanner(Node):
         self._tf_listener = TransformListener(self._tf_buffer, self)
         self._locator = BlockLocator(self, self._tf_buffer, self.block_frame,
                                      float(p("block_max_age_sec", 1.0).value))
+        # Share of the grasp-time samples that must agree (rest: flicker/occlusion).
+        self.locate_min_inliers = float(p("locate_min_inliers", 0.6).value)
+        # Re-grasp: if the block isn't located, reuse the last grasp target (kept in
+        # odom so small base motion is compensated) if it is younger than this (s).
+        # 0 turns it off. Cleared by tuck and place.
+        self.regrasp_fallback_sec = float(p("regrasp_fallback_sec", 120.0).value)
+        self.odom_frame = p("odom_frame", "odom").value
+        self._last_target = None  # (xyz in odom_frame, monotonic time)
 
         self._ik_cli = self.create_client(GetPositionIK, p("ik_service", "/compute_ik").value,
                                           callback_group=cb)
@@ -224,7 +235,8 @@ class So101ArmPlanner(Node):
                                                     "approach pose"))
         srv("~/scan_left", lambda: self._result(self.execute(self._panned_scan(+1)), "scan left"))
         srv("~/scan_right", lambda: self._result(self.execute(self._panned_scan(-1)), "scan right"))
-        srv("~/tuck", lambda: self._result(self.execute(self.tuck_joints), "tucked"))
+        srv("~/tuck", lambda: self._result(self._forget_target() or
+                                           self.execute(self.tuck_joints), "tucked"))
         srv("~/carry", lambda: self._result(self.execute(self.carry_joints), "carry pose"))
         srv("/open_gripper", lambda: self._result(self.set_gripper(self.gripper_open), "opened"))
         srv("/close_gripper", lambda: self._result(self.set_gripper(self.gripper_closed), "closed"))
@@ -447,7 +459,20 @@ class So101ArmPlanner(Node):
         # Re-apply: the floor follows the mount TF, and move_group may have restarted.
         if (self.add_floor or self.body_boxes) and not self._apply_scene(wait=True):
             self.get_logger().warn("couldn't update the MoveIt world (floor); IK without it")
-        block = self._locator.locate(self.arm_base_frame, not_before_ns=not_before)
+        block = self._locator.locate(self.arm_base_frame, not_before_ns=not_before,
+                                     min_inlier_frac=self.locate_min_inliers)
+        if block is not None:
+            odom_xyz = self._transform_point(self.odom_frame, self.arm_base_frame, block)
+            if odom_xyz is not None:
+                self._last_target = (odom_xyz, time.monotonic())
+        elif self._last_target is not None and self.regrasp_fallback_sec > 0 and \
+                time.monotonic() - self._last_target[1] <= self.regrasp_fallback_sec:
+            block = self._transform_point(self.arm_base_frame, self.odom_frame,
+                                          self._last_target[0])
+            if block is not None:
+                self.get_logger().warn(
+                    f"block not located; re-grasping at the last target "
+                    f"({time.monotonic() - self._last_target[1]:.0f} s old)")
         if block is None:
             return False, f"block not visible in {self.arm_base_frame}"
         z_pre, z_grasp = wrist_z_targets(block[2], self.gripper_length, self.pre_grasp_clearance,
@@ -642,7 +667,26 @@ class So101ArmPlanner(Node):
             return False, "call ~/compute_ik first"
         return self._result(self.execute(joints), label)
 
+    def _forget_target(self):
+        """Drop the re-grasp fallback target (returns None, for use in lambdas)."""
+        self._last_target = None
+
+    def _transform_point(self, target, source, xyz):
+        """xyz (source frame) in target frame via the latest TF, or None."""
+        try:
+            tf = self._tf_buffer.lookup_transform(target, source, Time())
+        except TransformException as e:
+            self.get_logger().warn(f"TF {target} <- {source}: {e}")
+            return None
+        q, t = tf.transform.rotation, tf.transform.translation
+        x, y, z, w = q.x, q.y, q.z, q.w
+        rot = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+        return rot @ np.asarray(xyz, dtype=float) + np.array([t.x, t.y, t.z])
+
     def _place(self):
+        self._last_target = None
         z = self._floor_z() + self.block_height / 2.0 + self.place_clearance
         z_pre, z_place = wrist_z_targets(z, self.gripper_length, self.pre_grasp_clearance, 0.0)
         found = self._tilted_ik(self.place_xy, z_pre, z_place)

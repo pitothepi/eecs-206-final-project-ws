@@ -45,11 +45,13 @@ class BlockLocator:
     def locate(self, target_frame: str, duration_sec: float = 1.5,
                min_samples: int = 4, max_spread: float = 0.02,
                timeout_sec: float = 4.0,
-               not_before_ns: Optional[int] = None) -> Optional[np.ndarray]:
+               not_before_ns: Optional[int] = None,
+               min_inlier_frac: float = 1.0) -> Optional[np.ndarray]:
         """Collect samples for duration_sec (up to timeout_sec); return median xyz.
 
         Returns None if too few fresh samples arrived or they disagree by more
-        than max_spread meters (e.g. a false detection mixed in, or motion).
+        than max_spread meters (e.g. a false detection mixed in, or motion);
+        min_inlier_frac < 1 ignores that share of outlier samples.
         """
         samples, seen_stamps = [], set()
         t0 = time.monotonic()
@@ -71,7 +73,7 @@ class BlockLocator:
             self._node.get_logger().warn(
                 f"BlockLocator: only {len(samples)} fresh samples in {target_frame}")
             return None
-        center, spread = robust_center(samples, max_spread)
+        center, spread = robust_center(samples, max_spread, min_inlier_frac)
         if center is None:
             self._node.get_logger().warn(
                 f"BlockLocator: samples disagree (spread {spread * 100:.1f} cm)")
