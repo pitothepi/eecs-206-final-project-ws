@@ -254,14 +254,14 @@ def generate_launch_description():
         ("scan_filter_config", "", "laser_filters params (default: config/laser_filter.yaml)"),
         ("scan_topic", "", "Nav2 scan topic (empty: scan_filtered if use_scan_filter else scan)"),
         ("vision_target_frame", "base_footprint", "floor-plane frame for block_pose_node"),
-        ("object_diameter", "0.10", "target height (m), plushie ~10 cm (UNMEASURED, confirm); "
+        ("object_diameter", "0.1", "target height (m), plushie ~10 cm (UNMEASURED, confirm); "
          "floor plane for vision at half of it, and grasp/place heights"),
-        ("object_height", "", "target height (m) if it differs from object_diameter (non-spherical plush): detector plane at height/2, grasp and place heights. Empty = object_diameter"),
+        ("object_height", ".063", "target height (m) if it differs from object_diameter (non-spherical plush): detector plane at height/2, grasp and place heights. Empty = object_diameter"),
         ("detector", "hsv", "hsv (block_pose_node) | yolo (yolo_world_node, needs ultralytics)"),
         ("yolo_target", "", "YOLO-World text prompt, e.g. 'yellow plush toy' (empty = yolo_world.yaml)"),
         ("yolo_model", "~/models/yolov8s-worldv2.pt", "YOLO-World weights (downloaded here if missing)"),
         ("vision_params", "", "detector params (default: block_pose.yaml / yolo_world.yaml)"),
-        ("vision_max_range", "2.5", "ignore detections farther than this from the robot (m)"),
+        ("vision_max_range", "5", "ignore detections farther than this from the robot (m)"),
         ("pipeline_params", "", "params file (default: config/pipeline.yaml)"),
     ]
     return LaunchDescription(

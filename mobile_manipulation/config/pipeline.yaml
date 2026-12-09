@@ -147,7 +147,7 @@ so101_arm_planner:
                                           # the equator so the jaws close on the widest part
     min_floor_clearance: 0.01
     grasp_base_rotvec: [0.0, 3.14159, 0.0]  # top-down ("Down" from so101_planned_control_node)
-    grasp_tilts_deg: [15.0, 30.0, 45.0, 0.0]  # tried in order, leaning outward; 15 first: the moving
+    grasp_tilts_deg: [75.0, 60.0, 45.0, 30.0]  # tried in order, leaning outward; 15 first: the moving
                                           # jaw scoops; reach grows with tilt (0 reaches least)
     grasp_rolls_first_deg: [90.0, -90.0]  # sideways grips, tried at every tilt before the rest
                                           # ([] for the old order: per tilt, grasp_rolls_deg)

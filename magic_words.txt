@@ -45,3 +45,5 @@ ros2 launch so101_bringup follower_moveit_demo.launch.py use_cameras:=true use_r
 ros2 launch so101_moveit_config moveit_rviz.launch.py namespace:=follower variant:=follower
 
 ros2 launch block_perception block_pose.launch.py params_file:=./src/vision/config/block_pose_green.yaml
+
+ros2 launch mobile_manipulation arm_scene.launch.py
