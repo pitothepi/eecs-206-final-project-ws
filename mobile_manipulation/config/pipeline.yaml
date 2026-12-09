@@ -81,7 +81,8 @@ state_machine:
     servo_pan_max: 0.6                    # track_pan_min/max, which it collision-checks)
     servo_image_angle_deg: -9.0           # keep the block this far ABOVE the image center
                                           # (~row 120 of 360), clear of the moving jaw's tip
-    servo_lost_sec: 0.8                   # block unseen this long: base stops
+    servo_lost_sec: 0.8                   # block unseen this long: base stops, arm pan sweeps
+    servo_search_rate: 0.4                # rad/s pan sweep (giving up waits for a full sweep)
     servo_lost_fail_sec: 6.0              # ...this long: give up, unless within
     servo_lost_ok_dist: 0.10              # this of d_standoff (then grasp anyway)
     servo_timeout_sec: 90.0

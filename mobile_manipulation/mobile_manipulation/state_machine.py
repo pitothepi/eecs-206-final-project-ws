@@ -192,6 +192,10 @@ class StateMachine(Node):
         # the block slides to the image bottom and under the jaws); the planner then
         # remembers the block (odom) and the base backs in the rest blind.
         self.servo_view_margin = float(p("servo_view_margin", 0.10).value)
+        # Block unseen for servo_lost_sec (also at the start): base holds, the arm sweeps
+        # its pan offset over [servo_pan_min, servo_pan_max] at this rate. Giving up waits
+        # for at least one full sweep there and back.
+        self.servo_search_rate = float(p("servo_search_rate", 0.4).value)  # rad/s
         self._servo_estimate = None  # block (odom x, y) from the last tracking backup
         self.camera_frame = p("camera_frame", "wrist_camera_optical_frame").value
         # Where the tilt keeps the block in the image, as the angle from the optical
@@ -760,7 +764,12 @@ class StateMachine(Node):
         since = now - (st["seen"] if st["seen"] is not None else st["t0"])
         if pose is None or st["filter"].value is None or since > self.servo_lost_sec:
             self._cmd_vel_pub.publish(Twist())  # hold still until it's seen again
-            if since > self.servo_lost_fail_sec:
+            if not st["blind"] and since > self.servo_lost_sec:
+                self._servo_sweep(st)
+            span = self.servo.pan_max - self.servo.pan_min
+            fail_after = max(self.servo_lost_fail_sec, self.servo_lost_sec + 0.5 +
+                             2.0 * span / max(self.servo_search_rate, 1e-3))
+            if since > fail_after:
                 close = st["d_err"] is not None and abs(st["d_err"]) <= self.servo_lost_ok
                 self.get_logger().warn(
                     f"{st['label']}: block lost for {since:.1f} s" +
@@ -786,6 +795,7 @@ class StateMachine(Node):
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = float(v), float(w)
         self._cmd_vel_pub.publish(cmd)
+        st["sweep_dir"] = None
         if fresh and not st["blind"]:  # tilt the camera toward the block's image position
             try:
                 c = self._tf_buffer.lookup_transform(self.camera_frame, self.block_frame,
@@ -793,13 +803,29 @@ class StateMachine(Node):
                 if c.z > 0:
                     st["s"] = tilt_step(st["s"], math.atan2(c.y, c.z) - self.servo_image_angle,
                                         0.1, self.servo)
-                    st["pan"] = pan_step(st["pan"],
-                                         math.atan2(c.x, c.z) - self.servo_image_h_angle,
-                                         0.1, self.servo)
+                    st["h_err"] = math.atan2(c.x, c.z) - self.servo_image_h_angle
+                    st["pan"] = pan_step(st["pan"], st["h_err"], 0.1, self.servo)
                     self._track_pan_pub.publish(Float64(data=float(st["pan"])))  # before s:
                     self._track_pub.publish(Float64(data=float(st["s"])))  # s sends the goal
             except TransformException:
                 pass
+
+    def _servo_sweep(self, st):
+        """One 0.1 s step of the pan search sweep: first toward the side the block was
+        last seen on (h_err > 0: right of the target column, which a positive pan
+        offset brings back), bouncing between the pan limits."""
+        d = st.get("sweep_dir")
+        if d is None:
+            d = 1.0 if st.get("h_err", 0.0) >= 0.0 else -1.0
+            self.get_logger().info(f"{st['label']}: block not in view; sweeping the arm pan")
+        pan = st["pan"] + d * self.servo_search_rate * 0.1
+        if pan >= self.servo.pan_max:
+            pan, d = self.servo.pan_max, -1.0
+        elif pan <= self.servo.pan_min:
+            pan, d = self.servo.pan_min, 1.0
+        st["pan"], st["sweep_dir"] = pan, d
+        self._track_pan_pub.publish(Float64(data=float(pan)))  # before s: s sends the goal
+        self._track_pub.publish(Float64(data=float(st["s"])))
 
     def _stop_servo(self, success):
         st, self._servo = self._servo, None
