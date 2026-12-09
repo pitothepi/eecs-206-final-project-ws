@@ -81,6 +81,68 @@ def ros_measure(args):
         if not fut.done() or not fut.result().success:
             raise RuntimeError(f"{name} failed: {fut.result().message if fut.done() else 'timeout'}")
 
+    from sensor_msgs.msg import JointState
+    from moveit_msgs.srv import GetStateValidity
+    from control_msgs.action import FollowJointTrajectory
+    from trajectory_msgs.msg import JointTrajectoryPoint
+    from rclpy.action import ActionClient
+    from builtin_interfaces.msg import Duration as DurMsg
+
+    arm = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
+    joints = {}
+    node.create_subscription(JointState, args.joint_states,
+                             lambda m: joints.update(zip(m.name, m.position)), 10)
+    valid_cli = node.create_client(GetStateValidity, "/check_state_validity")
+    traj_ac = ActionClient(node, FollowJointTrajectory, args.trajectory_action)
+
+    def wait_fut(fut, sec):
+        end = time.monotonic() + sec
+        while not fut.done() and time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=0.05)
+        return fut.result() if fut.done() else None
+
+    def move_joints(target):
+        """Straight joint-space move, only if every 0.05 rad sample is collision-free
+        (MoveIt scene incl. floor and trailer). Raises instead of moving unchecked."""
+        if not all(n in joints for n in arm):
+            raise RuntimeError("no arm joint states")
+        if not valid_cli.wait_for_service(timeout_sec=5.0):
+            raise RuntimeError("/check_state_validity unavailable; not moving unchecked")
+        start = [joints[n] for n in arm]
+        span = max(abs(a - b) for a, b in zip(target, start))
+        n = max(1, int(math.ceil(span / 0.05)))
+        names = list(joints)
+        for i in range(1, n + 1):
+            q = dict(joints)
+            q.update({nm: s0 + i / n * (t - s0) for nm, s0, t in zip(arm, start, target)})
+            req = GetStateValidity.Request(); req.group_name = "manipulator"
+            req.robot_state.joint_state = JointState(name=names, position=[q[k] for k in names])
+            res = wait_fut(valid_cli.call_async(req), 5.0)
+            if res is None:
+                raise RuntimeError("/check_state_validity timed out; not moving")
+            if not res.valid:
+                hits = sorted({tuple(sorted((c.contact_body_1, c.contact_body_2))) for c in res.contacts})
+                raise RuntimeError(f"path collides at {100 * i / n:.0f}%: {hits}; not moving")
+        if not traj_ac.wait_for_server(timeout_sec=5.0):
+            raise RuntimeError("trajectory action unavailable")
+        sec = max(4.0, span / 0.4)
+        goal = FollowJointTrajectory.Goal(); goal.trajectory.joint_names = arm
+        goal.trajectory.points = [JointTrajectoryPoint(
+            positions=[float(v) for v in target],
+            time_from_start=DurMsg(sec=int(sec), nanosec=int((sec % 1) * 1e9)))]
+        gh = wait_fut(traj_ac.send_goal_async(goal), 5.0)
+        if gh is None or not gh.accepted:
+            raise RuntimeError("trajectory goal rejected")
+        r = wait_fut(gh.get_result_async(), sec + 10.0)
+        if r is None or r.result.error_code != 0:
+            raise RuntimeError(f"trajectory failed: {getattr(getattr(r, 'result', None), 'error_string', 'timeout')}")
+
+    custom = {}
+    for spec in args.pose or []:
+        name, vals = spec.split("=")
+        custom[name] = [float(v) for v in vals.split(",")]
+        assert len(custom[name]) == 5, spec
+
     spin_for(1.0)
     # Ground truth: plush center on the robot's center line, gap behind the trailer edge.
     t = lookup(args.robot_frame, args.arm_frame, timeout=15.0)  # /tf_static can take a few s
@@ -95,9 +157,18 @@ def ros_measure(args):
 
     rows = []
     try:
-        for view in args.views:
+        views = list(args.views) + list(custom)
+        for view in views:
             print(f"-- {view}: moving ...", flush=True)
-            call(view)
+            try:
+                if view in custom:
+                    call(args.via)  # planner-checked move to a known pose first
+                    move_joints(custom[view])
+                else:
+                    call(view)
+            except RuntimeError as e:
+                print(f"   {view}: {e}; skipped")
+                continue
             spin_for(args.settle)
             start = node.get_clock().now().nanoseconds
             samples, stamps = [], set()
@@ -120,7 +191,7 @@ def ros_measure(args):
             tc = lookup(args.robot_frame, args.camera_frame)
             cam = np.array([tc.transform.translation.x, tc.transform.translation.y,
                             tc.transform.translation.z])
-            row = {"view": view, "gap": args.gap, "truth": truth.tolist(), "est": est.tolist(),
+            row = {"view": view, "joints": [joints.get(n) for n in arm], "gap": args.gap, "truth": truth.tolist(), "est": est.tolist(),
                    "cam": cam.tolist(), "n": len(samples),
                    "spread": float(np.max(np.linalg.norm(np.array(samples)[:, :2] - est[:2], axis=1)))}
             rows.append(row)
@@ -193,6 +264,11 @@ def main():
     ap.add_argument("--reset", action="store_true", help="clear stored measurements")
     ap.add_argument("--out", default=os.path.expanduser("~/camera_pitch_cal.json"))
     ap.add_argument("--views", nargs="+", default=["search_pose", "approach_pose", "scan_pose"])
+    ap.add_argument("--pose", action="append", metavar="NAME=j1,j2,j3,j4,j5",
+                    help="extra view by joint angles (rad), reached via --via then a collision-checked straight move")
+    ap.add_argument("--via", default="approach_pose", help="planner pose to pass through before a --pose")
+    ap.add_argument("--joint-states", default="/follower/joint_states")
+    ap.add_argument("--trajectory-action", default="/follower/arm_trajectory_controller/follow_joint_trajectory")
     ap.add_argument("--planner", default="/so101_arm_planner")
     ap.add_argument("--robot-frame", default="base_footprint")
     ap.add_argument("--arm-frame", default="follower/base_link")
