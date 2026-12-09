@@ -75,7 +75,7 @@ def find_burger_params(share_dir: str, distro: str = "") -> str:
 
 def patch_nav2_params(params, footprint: str, xy_tol: float, yaw_tol: float,
                       min_vel_x=None, scan_topic: str = DEFAULT_SCAN_TOPIC,
-                      initial_pose=None, slam_defaults=None):
+                      initial_pose=None, slam_defaults=None, slam_scan_topic=None):
     """Rewrite a loaded Nav2 params dict in place and return it."""
     scan_topic = scan_topic.strip("/") or DEFAULT_SCAN_TOPIC
     rename_scan = scan_topic != DEFAULT_SCAN_TOPIC
@@ -120,7 +120,7 @@ def patch_nav2_params(params, footprint: str, xy_tol: float, yaw_tol: float,
         # slam_toolbox section (otherwise slam_toolbox reads /scan, not the filtered one).
         slam = dict((slam_defaults.get("slam_toolbox") or {}).get("ros__parameters") or {})
         slam.update(SLAM_OVERRIDES)
-        slam["scan_topic"] = "/" + scan_topic
+        slam["scan_topic"] = "/" + (slam_scan_topic or scan_topic).strip("/")
         params["slam_toolbox"] = {"ros__parameters": slam}
     return params
 
