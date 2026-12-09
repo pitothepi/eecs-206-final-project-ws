@@ -125,6 +125,8 @@ class StateMachine(Node):
         # Far away, 1 px of box jitter moves the floor-plane range by ~d^2 / (cam height * fx)
         # (~9 cm at 3 m): the allowed spread grows to perceive_spread_per_m2 * d^2.
         self.perceive_spread_per_m2 = float(p("perceive_spread_per_m2", 0.015).value)
+        # Share of the samples that must agree (the rest are flicker frames, ignored).
+        self.perceive_min_inliers = float(p("perceive_min_inliers", 0.6).value)
         self.block_max_age = float(p("block_max_age_sec", 1.0).value)
         self.nav_timeout = float(p("nav_timeout_sec", 120.0).value)
         self.deliver_tolerance = float(p("deliver_xy_tolerance", 0.35).value)
@@ -606,14 +608,15 @@ class StateMachine(Node):
             except TransformException:
                 pass
             if len(samples) >= self.perceive_samples:
-                center, _ = robust_center(samples, self._spread_limit(samples))
+                center, _ = robust_center(samples, self._spread_limit(samples),
+                                          self.perceive_min_inliers)
                 if center is not None:
                     end(center)
                     return
-                samples.clear()
+                samples.pop(0)  # slide: drop the oldest, try again on the next one
             if time.monotonic() > deadline:
                 end(None)
-        state["timer"] = self.create_timer(0.1, poll)
+        state["timer"] = self.create_timer(0.05, poll)  # faster than the detector
 
     def _final_approach(self, label="final approach"):
         """Step 3: straight in (BackUp for a back-mounted arm) until d_standoff from the block."""
@@ -817,11 +820,12 @@ class StateMachine(Node):
             pass
         if len(self._samples) >= self.perceive_samples:
             limit = self._spread_limit(self._samples)
-            center, spread = robust_center(self._samples, limit)
-            if center is None:  # inconsistent detections: start over
+            center, spread = robust_center(self._samples, limit, self.perceive_min_inliers)
+            if center is None:  # inconsistent: drop the oldest, try with the next sample
                 self.get_logger().warn(f"block samples disagree ({spread * 100:.1f} cm > "
-                                       f"{limit * 100:.0f} cm), resampling")
-                self._samples, self._stamps = [], set()
+                                       f"{limit * 100:.0f} cm), sliding",
+                                       throttle_duration_sec=1.0)
+                self._samples.pop(0)
             else:
                 self._sampling = False
                 self._block_map = np.asarray(center)
