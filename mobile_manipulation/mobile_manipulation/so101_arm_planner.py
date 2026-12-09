@@ -437,10 +437,13 @@ class So101ArmPlanner(Node):
         self._apply_scene(wait=False)
 
     def _compute_grasp_ik(self):
+        # The preceding scan has finished. Require new detections each time.
+        not_before = self.get_clock().now().nanoseconds
+        self._pregrasp = self._grasp = None
         # Re-apply: the floor follows the mount TF, and move_group may have restarted.
         if (self.add_floor or self.body_boxes) and not self._apply_scene(wait=True):
             self.get_logger().warn("couldn't update the MoveIt world (floor); IK without it")
-        block = self._locator.locate(self.arm_base_frame)
+        block = self._locator.locate(self.arm_base_frame, not_before_ns=not_before)
         if block is None:
             return False, f"block not visible in {self.arm_base_frame}"
         z_pre, z_grasp = wrist_z_targets(block[2], self.gripper_length, self.pre_grasp_clearance,

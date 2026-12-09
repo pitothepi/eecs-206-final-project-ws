@@ -59,11 +59,17 @@ state_machine:
     final_approach_speed: 0.05            # m/s for step 3
     min_final_approach: 0.02              # m: skip step 3 if already this close to d_standoff
 
-    # Grasp check: gripper joint after closing. Empty jaw closes past this.
-    # Off for the plushie: the jaw smushes it and closes fully either way.
-    verify_grasp: false
+    # Experimental feedback check; calibrate empty vs holding on the real plushie.
+    verify_grasp: true                     # false = original one-attempt behavior
     object_diameter: 0.10                 # plushie ~10 cm, unmeasured; RViz marker size (mission.launch overrides)
-    gripper_empty_threshold: -0.6
+    gripper_empty_threshold: -0.85         # > threshold suggests holding; provisional
+    grasp_max_attempts: 3                 # initial attempt + at most two retries
+    grasp_verify_duration_sec: 1.0        # stable window after lift and tuck
+    grasp_loss_duration_sec: 0.5           # consecutive empty feedback before loss
+    grasp_feedback_max_age_sec: 0.5       # timestamp/receipt gap; stale = uncertain
+    grasp_verify_timeout_sec: 3.0         # per settled verification window
+    grasp_verify_samples: 5
+    grasp_loss_samples: 3
 
 so101_arm_planner:
   ros__parameters:
