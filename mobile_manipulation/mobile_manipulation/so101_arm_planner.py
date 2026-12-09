@@ -236,6 +236,7 @@ class So101ArmPlanner(Node):
         srv = lambda name, fn: self.create_service(Trigger, name, self._guarded(fn), callback_group=cb)
         srv("~/compute_ik", self._compute_grasp_ik)
         srv("~/track_start", self._track_start)
+        srv("~/remember_target", self._remember_target)
         srv("~/move_to_pregrasp", lambda: self._move_stored(self._pregrasp, "pre-grasp"))
         srv("~/move_to_grasp", lambda: self._move_stored(self._grasp, "grasp"))
         srv("~/lift", lambda: self._move_stored(self._pregrasp, "lift"))
@@ -678,6 +679,22 @@ class So101ArmPlanner(Node):
         if joints is None:
             return False, "call ~/compute_ik first"
         return self._result(self.execute(joints), label)
+
+    def _remember_target(self):
+        """Locate the block from the current view (no arm motion) and keep it in odom
+        as the fallback grasp target: compute_ik uses a consistent fresh detection if
+        it gets one, else this. Not finding the block isn't an error."""
+        not_before = self.get_clock().now().nanoseconds
+        block = self._locator.locate(self.arm_base_frame, not_before_ns=not_before,
+                                     min_inlier_frac=self.locate_min_inliers)
+        if block is None:
+            return True, "block not located; the grasp will need a fresh detection"
+        odom_xyz = self._transform_point(self.odom_frame, self.arm_base_frame, block)
+        if odom_xyz is None:
+            return True, "no odom TF; not remembered"
+        self._last_target = (odom_xyz, time.monotonic())
+        return True, (f"remembered block ({block[0]:.3f}, {block[1]:.3f}, {block[2]:.3f}) "
+                      f"in {self.arm_base_frame}")
 
     def _track_point(self, s: float) -> List[float]:
         s = max(-1.0, min(1.0, float(s)))
