@@ -24,6 +24,14 @@ state_machine:
     # this close (heading ignored) instead of Nav2's tight global tolerance.
     # 0 = use Nav2's own tolerances.
     deliver_xy_tolerance: 0.35
+    # At the drop-off: handoff = hold the plush straight up (present_joints) until a
+    # person takes it, then open and tuck. place = set it on the floor (old behavior).
+    deliver_mode: handoff
+    handoff_timeout_sec: 60.0             # nobody takes it -> place it on the floor instead
+    handoff_settle_sec: 1.5               # ignore the arm settling after the move up
+    handoff_empty_sec: 0.3                # jaws past gripper_empty_threshold this long = pulled out
+    handoff_tug_rad: 0.10                 # TUNE: any arm joint pushed this far = tug; 0 = off
+    handoff_release_wait_sec: 2.0         # after opening, before tucking
     return_home: true
     nav_timeout_sec: 120.0
     arm_step_timeout_sec: 30.0
@@ -168,6 +176,8 @@ so101_arm_planner:
                                                 # steep look-down; block in view to ~0.33 m
     approach_joints: [-0.54, -0.5, 0.1, 1.06, 0.0]
     tuck_joints: [0.0, -1.57, 1.57, 0.75, 0.0]  # SRDF "rest"; TUNE: stay below the LiDAR
+    present_joints: [0.0, -0.25, -1.3, -0.05, 0.0]  # handoff: arm straight up, fingertips up,
+                                                # ~0.53 m above the arm base
 
     gripper_open: 1.5                     # SRDF "open"; TUNE: jaws must clear a 6.5 cm ball
     gripper_closed: -0.95                 # fingertips touch at -0.917; a bit past to squeeze
