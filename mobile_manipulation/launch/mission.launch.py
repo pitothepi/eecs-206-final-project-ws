@@ -59,6 +59,9 @@ def _setup(context):
     pkg = get_package_share_directory("mobile_manipulation")
     actions = []
     diameter = float(lc("object_diameter"))
+    # Height sets the detector's plane (h/2: the range and grasp height) and the place
+    # height; the diameter only sizes the RViz marker. Plushies aren't spheres.
+    height = float(lc("object_height") or diameter)
 
     # --- LiDAR filter (laptop side; the Pi runs only the stock TB3 stack) -----
     use_filter = on("use_scan_filter") and on("use_nav2") and not bench
@@ -144,7 +147,7 @@ def _setup(context):
             "image_topic": image_topic,
             "camera_info_topic": "/follower/camera_info",
             "target_frame": "base_link" if bench else lc("vision_target_frame"),
-            "block_height": diameter,  # plane at diameter/2 = ball center
+            "block_height": height,  # plane at height/2 = object center
             # Search range: the vision team's default is 1.5 m. Far positions are
             # rougher, but stage 4 re-measures the ball up close before grasping.
             "max_range_m": float(lc("vision_max_range")),
@@ -184,12 +187,12 @@ def _setup(context):
         actions.append(Node(
             package="mobile_manipulation", executable="fake_block_publisher",
             name="fake_block_publisher",
-            parameters=[sim, {"parent_frame": "map", "x": x, "y": y, "z": diameter / 2.0}],
+            parameters=[sim, {"parent_frame": "map", "x": x, "y": y, "z": height / 2.0}],
         ))
 
     # --- Arm planner + state machine -----------------------------------------
     params = lc("pipeline_params") or os.path.join(pkg, "config", "pipeline.yaml")
-    arm_over = dict(sim, block_height=diameter)
+    arm_over = dict(sim, block_height=height)
     if bench:
         arm_over.update({"arm_base_frame": "base_link", "floor_frame": ""})
     mode = lc("mode") or ("arm_only" if bench else "")
@@ -253,6 +256,7 @@ def generate_launch_description():
         ("vision_target_frame", "base_footprint", "floor-plane frame for block_pose_node"),
         ("object_diameter", "0.10", "target height (m), plushie ~10 cm (UNMEASURED, confirm); "
          "floor plane for vision at half of it, and grasp/place heights"),
+        ("object_height", "", "target height (m) if it differs from object_diameter (non-spherical plush): detector plane at height/2, grasp and place heights. Empty = object_diameter"),
         ("detector", "hsv", "hsv (block_pose_node) | yolo (yolo_world_node, needs ultralytics)"),
         ("yolo_target", "", "YOLO-World text prompt, e.g. 'yellow plush toy' (empty = yolo_world.yaml)"),
         ("yolo_model", "~/models/yolov8s-worldv2.pt", "YOLO-World weights (downloaded here if missing)"),
