@@ -62,8 +62,8 @@ state_machine:
     # Experimental feedback check; calibrate empty vs holding on the real plushie.
     verify_grasp: true                     # false = original one-attempt behavior
     object_diameter: 0.10                 # plushie ~10 cm, unmeasured; RViz marker size (mission.launch overrides)
-    gripper_empty_threshold: -0.905        # > threshold = holding. Measured: empty (fingertips
-                                          # touching) ~-0.917, holding a plush -0.899. Tight!
+    gripper_empty_threshold: -0.909        # > threshold = holding. Measured (Dec 8): empty, closed
+                                          # by /close_gripper -0.919; holding a plush -0.899. Tight!
     grasp_max_attempts: 6                 # initial attempt + at most five retries
     grasp_verify_duration_sec: 1.0        # stable window after lift and tuck
     grasp_loss_duration_sec: 0.5           # consecutive empty feedback before loss
