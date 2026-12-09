@@ -82,6 +82,7 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 | `drop_at_start`, `drop_pose`, `place_xy` | `pipeline.yaml` | `drop_at_start: true` (default) drops off at the pose where the mission started; a `drop_pose:=[x, y, yaw]` launch arg overrides it. Otherwise click `drop_pose` on the map in RViz. |
 | LiDAR filter angles | `config/laser_filter.yaml` | Only if the arm or platform shows up in `/scan`. |
 | `trailer_pose`, `body_boxes` | `pipeline.yaml` | Obstacles in the arm's MoveIt world, along with the floor. `trailer_pose` places `meshes/trailer.stl` (from `Trailer.step`) in the arm base frame; the default is from the CAD, with the arm base in its pocket. Check both in RViz with `arm_scene.launch.py`. |
+| `carry_joints` | `so101_arm_planner` param (add to `pipeline.yaml` to change) | Arm pose for the drive back after a grasp. The default `[0, -1.57, 1.3, 0.27, 0]` holds the gripper level, straight out the back, about 20 cm above the floor (`tuck` dragged the plush). The fingertips are 0.245 m behind the arm base, inside the Nav2 footprint; a big plush can stick out a few cm past it. |
 | `plan_paths`, `planning_time_sec` | `pipeline.yaml` | With `plan_paths` on (the default), every arm move is collision-checked. The straight joint move is used if it's clear; otherwise OMPL plans a path around obstacles. If there is no collision-free path, the arm doesn't move, and the log says `no collision-free path`. |
 
 ### Where this differs from the lab 5 (UR7e) spec
