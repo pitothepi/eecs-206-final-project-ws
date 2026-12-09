@@ -29,7 +29,7 @@ Requires the team's existing MoveIt bringup:
 
 Services (all std_srvs/Trigger):
     ~/compute_ik       locate block in arm_base_frame, solve IK for pre-grasp & grasp
-    ~/move_to_pregrasp ~/move_to_grasp ~/lift ~/place ~/scan_pose ~/tuck
+    ~/move_to_pregrasp ~/move_to_grasp ~/lift ~/place ~/scan_pose ~/tuck ~/carry
     ~/search_pose ~/scan_left ~/scan_right   (search views: level camera, panned)
     ~/approach_pose                          (re-measure from staging, 35 deg down)
     /open_gripper /close_gripper /toggle_gripper
@@ -124,6 +124,9 @@ class So101ArmPlanner(Node):
         self.block_height = float(p("block_height", 0.065).value)  # ball diameter
         self.place_clearance = float(p("place_clearance", 0.01).value)
         self.tuck_joints = list(p("tuck_joints", [0.0, -1.57, 1.57, 0.75, 0.0]).value)
+        # Carrying the block back: gripper level, straight out the back, tip ~0.245 m from
+        # the arm base and ~0.20 m above the floor (tuck drags a held plush on the floor).
+        self.carry_joints = list(p("carry_joints", [0.0, -1.57, 1.3, 0.27, 0.0]).value)
         # Close-up view before grasping: camera looks down at the floor past the gripper.
         self.scan_joints = list(p("scan_joints", [0.0, -1.0, 0.6, 1.2, 0.0]).value)
         # Search view: camera level and higher, looking straight back (see pipeline.yaml).
@@ -222,6 +225,7 @@ class So101ArmPlanner(Node):
         srv("~/scan_left", lambda: self._result(self.execute(self._panned_scan(+1)), "scan left"))
         srv("~/scan_right", lambda: self._result(self.execute(self._panned_scan(-1)), "scan right"))
         srv("~/tuck", lambda: self._result(self.execute(self.tuck_joints), "tucked"))
+        srv("~/carry", lambda: self._result(self.execute(self.carry_joints), "carry pose"))
         srv("/open_gripper", lambda: self._result(self.set_gripper(self.gripper_open), "opened"))
         srv("/close_gripper", lambda: self._result(self.set_gripper(self.gripper_closed), "closed"))
         srv("/toggle_gripper", self._toggle_gripper)

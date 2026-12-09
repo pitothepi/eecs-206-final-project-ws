@@ -33,7 +33,7 @@ successful, and the state fails on a False result or a per-step timeout.
                    3. Nav2 BackUp (arm on back) / DriveOnHeading (front) straight
                       in until base_footprint is d_standoff from the block
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
-  EXECUTE_GRASP    /open_gripper, pre-grasp, grasp, /close_gripper, lift, check, tuck
+  EXECUTE_GRASP    /open_gripper, pre-grasp, grasp, /close_gripper, lift, check, carry
   NAV2_DELIVER     NavigateToPose to drop_pose (or the start pose if drop_at_start),
                    ~/place, /open_gripper, lift, tuck
                    [, return to start if return_home and not drop_at_start]
@@ -169,6 +169,7 @@ class StateMachine(Node):
             "lift": cli(f"{arm_ns}/lift"),
             "place": cli(f"{arm_ns}/place"),
             "tuck": cli(f"{arm_ns}/tuck"),
+            "carry": cli(f"{arm_ns}/carry"),
             "open": cli(p("open_gripper_srv", "/open_gripper").value),
             "close": cli(p("close_gripper_srv", "/close_gripper").value),
         }
@@ -815,7 +816,7 @@ class StateMachine(Node):
                 self._call("pregrasp"), self._call("grasp"),
                 self._call("close"), self._call("lift"),
                 self._check("verify_grasp", self._holding_block),
-                self._call("tuck"),
+                self._call("carry"),  # held up off the floor for the drive back
             ]
         self._enter(S.EXECUTE_GRASP, steps, after=self._deliver)
 
