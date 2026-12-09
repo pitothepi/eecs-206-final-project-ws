@@ -103,3 +103,18 @@ def test_robust_center():
     c, spread = robust_center(pts + [(1.5, 1.0, 0.0)], 0.02)
     assert c is None and spread > 0.4
     assert robust_center([], 0.02)[0] is None
+
+
+def test_robust_center_ignores_an_outlier_with_min_inlier_frac():
+    pts = [(3.0, 0.0, 0.0), (3.02, 0.0, 0.0), (2.98, 0.0, 0.0), (3.01, 0.0, 0.0),
+           (3.6, 0.1, 0.0)]  # one flicker frame
+    assert robust_center(pts, 0.1)[0] is None            # strict: one bad frame fails it
+    c, spread = robust_center(pts, 0.1, min_inlier_frac=0.6)
+    assert c == pytest.approx([3.005, 0.0, 0.0])       # median of the 4 good ones
+    assert spread < 0.03
+
+
+def test_robust_center_still_fails_when_samples_split():
+    pts = [(1.0, 0, 0), (1.0, 0, 0), (2.0, 0, 0), (2.0, 0, 0), (3.0, 0, 0)]
+    c, spread = robust_center(pts, 0.1, min_inlier_frac=0.6)
+    assert c is None and spread == pytest.approx(1.0)

@@ -151,19 +151,26 @@ def is_reachable(target_xy, r_min, r_max, max_abs_pan=math.pi):
     return r_min <= r <= r_max and abs(pan) <= max_abs_pan
 
 
-def robust_center(points, max_spread):
-    """Median of 3D samples; None if any sample is farther than max_spread.
+def robust_center(points, max_spread, min_inlier_frac=1.0):
+    """Median of 3D samples, ignoring outliers.
 
-    Returns (center, spread) where spread is the largest distance of a sample
-    from the median.
+    Inliers are the samples within max_spread of the median. Needs at least
+    min_inlier_frac of them (1.0: every sample, the strict check); then returns
+    (median of the inliers, their largest distance from it). Otherwise
+    (None, spread) where spread is the distance the needed number of samples
+    would have to be allowed.
     """
     pts = np.asarray(points, dtype=float)
     if pts.ndim != 2 or len(pts) == 0:
         return None, float("inf")
     center = np.median(pts, axis=0)
-    spread = float(np.max(np.linalg.norm(pts - center, axis=1)))
-    if spread > max_spread:
-        return None, spread
+    dist = np.linalg.norm(pts - center, axis=1)
+    need = max(1, int(np.ceil(min_inlier_frac * len(pts) - 1e-9)))
+    inliers = pts[dist <= max_spread]
+    if len(inliers) < need:
+        return None, float(np.sort(dist)[need - 1])
+    center = np.median(inliers, axis=0)
+    spread = float(np.max(np.linalg.norm(inliers - center, axis=1)))
     return center, spread
 
 
