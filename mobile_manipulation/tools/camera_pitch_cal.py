@@ -83,7 +83,7 @@ def ros_measure(args):
 
     spin_for(1.0)
     # Ground truth: plush center on the robot's center line, gap behind the trailer edge.
-    t = lookup(args.robot_frame, args.arm_frame)
+    t = lookup(args.robot_frame, args.arm_frame, timeout=15.0)  # /tf_static can take a few s
     q = t.transform.rotation
     yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
     edge = np.array([t.transform.translation.x + math.cos(yaw) * TRAILER_EDGE_ARM_X,
