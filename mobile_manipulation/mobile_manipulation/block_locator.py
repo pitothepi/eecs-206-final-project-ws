@@ -37,14 +37,15 @@ class BlockLocator:
             return None
         stamp_ns = Time.from_msg(tf.header.stamp).nanoseconds
         age = (self._node.get_clock().now().nanoseconds - stamp_ns) / 1e9
-        if age > self.max_age_sec:
+        if not 0 <= age <= self.max_age_sec:
             return None  # block not currently visible
         t = tf.transform.translation
         return np.array([t.x, t.y, t.z]), stamp_ns
 
     def locate(self, target_frame: str, duration_sec: float = 1.5,
                min_samples: int = 4, max_spread: float = 0.02,
-               timeout_sec: float = 4.0) -> Optional[np.ndarray]:
+               timeout_sec: float = 4.0,
+               not_before_ns: Optional[int] = None) -> Optional[np.ndarray]:
         """Collect samples for duration_sec (up to timeout_sec); return median xyz.
 
         Returns None if too few fresh samples arrived or they disagree by more
@@ -59,7 +60,9 @@ class BlockLocator:
             if elapsed > duration_sec and len(samples) >= min_samples:
                 break
             s = self._sample(target_frame)
-            if s is not None and s[1] not in seen_stamps:
+            if (s is not None and s[1] not in seen_stamps and
+                    (not_before_ns is None or s[1] > not_before_ns) and
+                    np.all(np.isfinite(s[0]))):
                 seen_stamps.add(s[1])
                 samples.append(s[0])
             time.sleep(0.05)
