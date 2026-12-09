@@ -96,7 +96,15 @@ def _setup(context):
             scan_topic=scan_topic,
             initial_pose=initial_pose,
             slam_defaults=slam_defaults,
+            slam_scan_topic="scan_slam" if slam else None,
         )
+        if slam:
+            # LDS-02 beam count varies per scan; slam_toolbox drops scans that differ
+            # from the first. Fixed 360-bin copy of the (filtered) scan for SLAM only.
+            actions.append(Node(
+                package="mobile_manipulation", executable="scan_resampler",
+                name="scan_resampler", parameters=[sim],
+                remappings=[("scan_in", "/" + scan_topic), ("scan_out", "/scan_slam")]))
         # nav2_bringup directly, not turtlebot3_navigation2's navigation2.launch.py:
         # that one has no use_rviz arg and always opens a second RViz (two
         # 2D Pose Estimate tools, two windows stacked on top of each other).
