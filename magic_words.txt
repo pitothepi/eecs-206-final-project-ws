@@ -47,3 +47,35 @@ ros2 launch so101_moveit_config moveit_rviz.launch.py namespace:=follower varian
 ros2 launch block_perception block_pose.launch.py params_file:=./src/vision/config/block_pose_green.yaml
 
 ros2 launch mobile_manipulation arm_scene.launch.py
+
+
+=== CURRENT SETUP (Dec 2026, what we run): 3 computers ===
+Every terminal on every machine:
+export ROS_DOMAIN_ID=21
+export TURTLEBOT3_MODEL=burger
+Clocks: the arm Pi syncs to the laptop's NTP; check with chronyc tracking / timedatectl.
+
+# 1. TurtleBot Pi (banana@banana): base (motors, LiDAR LDS-02, odom)
+export LDS_MODEL=LDS-02
+ros2 launch turtlebot3_bringup robot.launch.py
+
+# 2. Arm Pi (ssh pi@192.168.1.210): arm + wrist camera + arm mount TF.
+#    Must run in the ros-humble distrobox: ros-jazzy nodes break the Humble ones.
+distrobox enter ros-humble
+source /opt/ros/humble/setup.bash
+cd ~/repos/eecs206_ws && source install_humble/setup.bash
+ros2 launch mobile_manipulation robot_bringup.launch.py
+#    after pulling new code on the arm Pi (inside the distrobox):
+#    colcon --log-base log_humble build --build-base build_humble --install-base install_humble
+
+# 3. Laptop: Nav2 + SLAM + YOLO detector + MoveIt + arm planner + state machine + RViz
+cd ~/ee106a/fa26/class/ee106a-afe/repos/project_ws
+source /opt/ros/humble/setup.bash && source install/setup.bash
+ros2 launch mobile_manipulation mission.launch.py use_vision:=true slam:=true detector:=yolo yolo_target:="yellow plush toy" object_diameter:=0.1
+#    after editing code: colcon build, then re-source install/setup.bash and relaunch
+
+# 4. Laptop, second terminal: run / stop / watch
+ros2 service call /state_machine/start std_srvs/srv/Trigger
+ros2 service call /state_machine/cancel std_srvs/srv/Trigger
+ros2 service call /state_machine/release std_srvs/srv/Trigger   # let go during the handoff
+ros2 topic echo /state_machine/state
