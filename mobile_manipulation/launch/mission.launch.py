@@ -154,9 +154,18 @@ def _setup(context):
             overrides["model_path"] = os.path.expanduser(lc("yolo_model"))
             if lc("yolo_target"):
                 overrides["target_class"] = lc("yolo_target")
+        # yolo_world_node subclasses block_pose_node, so it also publishes the base
+        # node's debug image (HSV mask when nothing is found) on
+        # /block_detector/debug_image, which mission.rviz shows. Swap the two so
+        # RViz shows the YOLO boxes; the base image moves to .../base_debug_image.
+        remaps = []
+        if detector == "yolo":
+            remaps = [("/block_detector/debug_image", "/block_detector/base_debug_image"),
+                      ("/block_detector/yolo_debug_image", "/block_detector/debug_image")]
         actions.append(Node(
             package="block_perception", executable=node_name, name=node_name,
             output="screen", parameters=[vision_params, sim, overrides],
+            remappings=remaps,
         ))
 
     # --- MoveIt (bench: follower_moveit_demo already runs move_group) --------
