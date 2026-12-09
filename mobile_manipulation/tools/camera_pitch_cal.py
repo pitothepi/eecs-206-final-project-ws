@@ -39,7 +39,8 @@ import numpy as np
 # Trailer rear edge (prong tips) in the arm base frame: meshes/trailer.stl placed by
 # trailer_pose spans x -0.06 .. 0.19 m (pipeline.yaml / so101_arm_planner).
 TRAILER_EDGE_ARM_X = 0.19
-CAM_RPY = (-1.570796, 1.134464, -1.570796)  # current cam_wrist_rpy (follower_split / MoveIt)
+CAM_RPY = (-1.468267, 1.132001, -1.457625)  # current cam_wrist_rpy (follower_split / MoveIt):
+# the CAD angle tilted up 2.75 deg about the camera's y, fitted Dec 8 (search/approach/rolled views)
 
 
 def ros_measure(args):
