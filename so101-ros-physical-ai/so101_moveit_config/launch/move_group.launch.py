@@ -60,7 +60,7 @@ def generate_launch_description():
                 # Pose = follower_split.launch.py defaults (CAD).
                 "enable_wrist_cam": "true",
                 "cam_wrist_xyz": "0.002669 0.068404 0.002895",
-                "cam_wrist_rpy": "-1.570796 1.134464 -1.570796",
+                "cam_wrist_rpy": "-1.468267 1.132001 -1.457625",
             },
         )
         .robot_description_semantic() # uses your SRDF in so101_moveit_config
