@@ -113,6 +113,14 @@ class StateMachine(Node):
         self.drop_at_start = bool(p("drop_at_start", True).value)
         self.perceive_samples = int(p("perceive_samples", 5).value)
         self.perceive_timeout = float(p("perceive_timeout_sec", 3.0).value)  # per view
+        # Arm views (so101_arm_planner services) tried in order until the block is seen.
+        # Re-measure from staging: the long-range estimate can be far off (usually short),
+        # so after the usual view look farther (search_pose: camera level), then panned
+        # left/right, then close (scan_pose). Check after the backup: close first, then
+        # the approach view in case the backup stopped short.
+        self.remeasure_views = list(p("remeasure_views", [
+            "approach_pose", "search_pose", "scan_left", "scan_right", "scan_pose"]).value)
+        self.check_views = list(p("check_views", ["scan_pose", "approach_pose"]).value)
         self.perceive_max_spread = float(p("perceive_max_spread", 0.05).value)
         self.block_max_age = float(p("block_max_age_sec", 1.0).value)
         self.nav_timeout = float(p("nav_timeout_sec", 120.0).value)
@@ -130,7 +138,7 @@ class StateMachine(Node):
         self.grasp_verify_samples = int(p("grasp_verify_samples", 5).value)
         self.grasp_loss_samples = int(p("grasp_loss_samples", 3).value)
         if (not math.isfinite(self.gripper_empty_threshold) or
-                not 1 <= self.grasp_max_attempts <= 3 or
+                not 1 <= self.grasp_max_attempts <= 10 or
                 not 0 < self.grasp_feedback_age <= 1.0 or
                 not 0 < self.grasp_loss_duration < self.grasp_verify_timeout or
                 not 0 < self.grasp_verify_duration < self.grasp_verify_timeout or
@@ -188,6 +196,10 @@ class StateMachine(Node):
             "open": cli(p("open_gripper_srv", "/open_gripper").value),
             "close": cli(p("close_gripper_srv", "/close_gripper").value),
         }
+        bad = [v for v in self.remeasure_views + self.check_views if v not in self._srv]
+        if bad:
+            raise ValueError(f"remeasure_views/check_views: unknown arm views {bad}; "
+                             f"use {sorted(self._srv)}")
 
         self._gripper_pos = None
         self._grip_sample = None
@@ -500,9 +512,10 @@ class StateMachine(Node):
 
         The search estimate comes from a nearly level camera, where 1 deg of camera
         pitch error (arm zero, camera mount) moves a 1.7 m range by ~0.2 m. From
-        staging (~0.7 m) the same error costs a few cm. Looks with approach_pose
-        (floor ~0.4-1.4 m behind the robot), then scan_pose (~0.35-0.9 m). Not seen
-        from either: _remeasured stays False and the final approach is skipped.
+        staging (~0.7 m) the same error costs a few cm. Tries each view in order
+        (remeasure_views / check_views; e.g. approach_pose: floor ~0.4-1.4 m behind the
+        robot, search_pose: level, farther, scan_pose: ~0.35-0.9 m). Not seen in any:
+        _remeasured stays False and the next backup is skipped.
         """
         def start():
             self._remeasured = False
@@ -837,13 +850,13 @@ class StateMachine(Node):
             self._call("tuck"),
             self._nav("staging", lambda: self._standoff_goal),  # 1. room to turn
             self._spin_to_face_block(),                          # 2. aim the arm side
-            self._remeasure_block(),                             # 2b. look again, up close
+            self._remeasure_block(tuple(self.remeasure_views)),  # 2b. look again, up close
             self._spin_to_face_block("re-aim", self.turn_tol),     # 2c. face the new estimate
             self._final_approach(),                              # 3. straight in
             # 4. Close the loop: one open-loop BackUp landed 0.1-0.2 m short (approach
             # view range error and/or wheel slip). Look again from close up, where the
             # estimate is best, re-aim and back up the remainder.
-            self._remeasure_block(("scan_pose",), "check"),
+            self._remeasure_block(tuple(self.check_views), "check"),
             self._spin_to_face_block("re-aim 2", self.turn_tol),
             self._final_approach("final correction"),
         ], after=self._compute_arm_ik)
