@@ -124,6 +124,10 @@ class So101ArmPlanner(Node):
         # ~0.40 m reach. +-90: jaws close sideways.
         self.grasp_rolls = [math.radians(float(r)) for r in
                             p("grasp_rolls_deg", [-155.0, 155.0, -135.0, -125.0, 90.0, -90.0]).value]
+        # Tried at every tilt before any other roll (sideways grips succeed more often
+        # on the plush, and each failed IK costs ~1 s).
+        self.grasp_rolls_first = [math.radians(float(r)) for r in
+                                  p("grasp_rolls_first_deg", [90.0, -90.0]).value]
         self.place_xy = list(p("place_xy", [0.22, 0.0]).value)
         self.block_height = float(p("block_height", 0.065).value)  # ball diameter
         self.place_clearance = float(p("place_clearance", 0.01).value)
@@ -514,19 +518,23 @@ class So101ArmPlanner(Node):
                       f"z_pre {z_pre:.3f}, z_grasp {z_grasp:.3f}, tilt {math.degrees(tilt):.0f} deg")
 
     def _tilted_ik(self, xy, z_pre, z_low):
-        """Pre-grasp and low IK at xy: each tilt in grasp_tilts (least first), each
-        roll in grasp_rolls; pre and low share the orientation.
-        Returns (pre, low, tilt) or None."""
-        for tilt in self.grasp_tilts:
-            for roll in self.grasp_rolls:
-                quat = top_down_quat(xy, self.grasp_base_rotvec, tilt, roll)
-                pre = self.compute_ik((xy[0], xy[1], z_pre), quat, quiet=True)
-                low = self.compute_ik((xy[0], xy[1], z_low), quat, seed=pre, quiet=True) \
-                    if pre else None
-                if pre is not None and low is not None:
-                    self.get_logger().info(f"IK ok at tilt {math.degrees(tilt):.0f} deg, "
-                                           f"roll {math.degrees(roll):.0f} deg")
-                    return pre, low, tilt
+        """Pre-grasp and low IK at xy; pre and low share the orientation. Order:
+        each roll in grasp_rolls_first at every tilt, then each tilt in grasp_tilts
+        with the remaining grasp_rolls. Returns (pre, low, tilt) or None."""
+        first = list(self.grasp_rolls_first)
+        rest = [r for r in self.grasp_rolls
+                if all(abs(r - f) > 1e-6 for f in first)]
+        order = [(t, r) for r in first for t in self.grasp_tilts] + \
+                [(t, r) for t in self.grasp_tilts for r in rest]
+        for tilt, roll in order:
+            quat = top_down_quat(xy, self.grasp_base_rotvec, tilt, roll)
+            pre = self.compute_ik((xy[0], xy[1], z_pre), quat, quiet=True)
+            low = self.compute_ik((xy[0], xy[1], z_low), quat, seed=pre, quiet=True) \
+                if pre else None
+            if pre is not None and low is not None:
+                self.get_logger().info(f"IK ok at tilt {math.degrees(tilt):.0f} deg, "
+                                       f"roll {math.degrees(roll):.0f} deg")
+                return pre, low, tilt
         self.get_logger().error(
             f"IK failed for ({xy[0]:.3f}, {xy[1]:.3f}) z {z_pre:.3f}/{z_low:.3f} at tilts "
             f"{[round(math.degrees(t)) for t in self.grasp_tilts]} deg x rolls "
