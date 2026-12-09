@@ -62,6 +62,7 @@ from moveit_msgs.srv import ApplyPlanningScene
 from shape_msgs.msg import Mesh, MeshTriangle, SolidPrimitive
 from geometry_msgs.msg import Point
 from geometry_msgs.msg import Pose
+from std_msgs.msg import Float64
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
@@ -222,9 +223,19 @@ class So101ArmPlanner(Node):
         self._busy = threading.Lock()
         self._pregrasp: Optional[List[float]] = None
         self._grasp: Optional[List[float]] = None
+        # Camera tracking (servo backup): the arm follows s in [-1, 1] along the
+        # collision-checked path search_joints (-1) - approach_joints (0) - scan_joints
+        # (1). ~/track_start arms it; any other arm service stops it.
+        self._track_active = False
+        self._track_last = 0.0
+        self.track_rate_hz = float(p("track_rate_hz", 5.0).value)
+        self.track_move_sec = float(p("track_move_sec", 0.35).value)
+        self.create_subscription(Float64, "~/track_s", self._on_track_s, 10,
+                                 callback_group=cb)
 
         srv = lambda name, fn: self.create_service(Trigger, name, self._guarded(fn), callback_group=cb)
         srv("~/compute_ik", self._compute_grasp_ik)
+        srv("~/track_start", self._track_start)
         srv("~/move_to_pregrasp", lambda: self._move_stored(self._pregrasp, "pre-grasp"))
         srv("~/move_to_grasp", lambda: self._move_stored(self._grasp, "grasp"))
         srv("~/lift", lambda: self._move_stored(self._pregrasp, "lift"))
@@ -268,6 +279,7 @@ class So101ArmPlanner(Node):
             if not self._busy.acquire(blocking=False):
                 res.success, res.message = False, "arm busy"
                 return res
+            self._track_active = False  # any arm service ends camera tracking
             try:
                 res.success, res.message = fn()
             except Exception as e:  # keep the service alive on bugs
@@ -666,6 +678,46 @@ class So101ArmPlanner(Node):
         if joints is None:
             return False, "call ~/compute_ik first"
         return self._result(self.execute(joints), label)
+
+    def _track_point(self, s: float) -> List[float]:
+        s = max(-1.0, min(1.0, float(s)))
+        a = self.approach_joints
+        b = self.scan_joints if s >= 0 else self.search_joints
+        k = abs(s)
+        return [float(x + k * (y - x)) for x, y in zip(a, b)]
+
+    def _track_start(self):
+        """Move to the approach view and collision-check the tracking path both ways."""
+        if not self.execute(self.approach_joints):
+            return False, "couldn't reach the approach pose"
+        for name, target in (("scan", self.scan_joints), ("search", self.search_joints)):
+            clear = self._straight_path_clear([float(v) for v in target])
+            if clear is None:
+                return False, "can't collision-check the tracking path"
+            if not clear:
+                return False, f"tracking path approach -> {name} pose collides"
+        self._track_active = True
+        return True, "tracking (s = 0, approach pose)"
+
+    def _on_track_s(self, msg: Float64):
+        """Follow the tracking path: a short trajectory to s, replacing the last one."""
+        now = time.monotonic()
+        if not self._track_active or now - self._track_last < 1.0 / self.track_rate_hz:
+            return
+        if not self._busy.acquire(blocking=False):
+            return
+        try:
+            if not self._track_active:
+                return
+            goal = FollowJointTrajectory.Goal()
+            goal.trajectory.joint_names = list(self.joint_names)
+            goal.trajectory.points = [JointTrajectoryPoint(
+                positions=self._track_point(msg.data),
+                time_from_start=_duration(self.track_move_sec))]
+            self._traj_ac.send_goal_async(goal)
+            self._track_last = now
+        finally:
+            self._busy.release()
 
     def _forget_target(self):
         """Drop the re-grasp fallback target (returns None, for use in lambdas)."""
