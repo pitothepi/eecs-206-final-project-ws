@@ -93,7 +93,7 @@ The state machine won't start without a robot pose in `map`. Click **2D Pose Est
 ## Arm collision world (RViz preview)
 `so101_arm_planner` adds the floor, the trailer and any `body_boxes` to MoveIt's planning scene. Every arm move is checked against them and against the arm itself, including the wrist camera. `moveit_rviz.launch.py` only shows the scene while the planner is running. To see it without the mission:
 ```bash
-ros2 launch mobile_manipulation arm_scene.launch.py            # arm on the robot (floor 11.6 mm below the arm base)
+ros2 launch mobile_manipulation arm_scene.launch.py            # arm on the robot (floor 21.6 mm below the arm base)
 ros2 launch mobile_manipulation arm_scene.launch.py floor_z:=0.0   # arm on a bench
 ```
 In RViz, MotionPlanning > Scene Geometry shows the floor and trailer, and RobotModel > Collision Enabled shows the arm's collision boxes. The planner only moves the arm when one of its services is called. Don't run this together with `mission.launch.py`.
