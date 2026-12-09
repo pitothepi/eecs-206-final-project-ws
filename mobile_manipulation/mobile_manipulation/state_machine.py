@@ -194,6 +194,10 @@ class StateMachine(Node):
         self.servo_view_margin = float(p("servo_view_margin", 0.10).value)
         self._servo_estimate = None  # block (odom x, y) from the last tracking backup
         self.camera_frame = p("camera_frame", "wrist_camera_optical_frame").value
+        # Where the tilt keeps the block in the image, as the angle from the optical
+        # axis (negative = above center). -9 deg ~ row 120 of 360 (fy 411, cy 186): above
+        # the moving jaw's tip (row ~225), which otherwise occludes it up close.
+        self.servo_image_angle = math.radians(float(p("servo_image_angle_deg", -9.0).value))
         self._servo = None
         arm_ns = p("arm_planner_ns", "/so101_arm_planner").value.rstrip("/")
 
@@ -781,7 +785,8 @@ class StateMachine(Node):
                 c = self._tf_buffer.lookup_transform(self.camera_frame, self.block_frame,
                                                      Time()).transform.translation
                 if c.z > 0:
-                    st["s"] = tilt_step(st["s"], math.atan2(c.y, c.z), 0.1, self.servo)
+                    st["s"] = tilt_step(st["s"], math.atan2(c.y, c.z) - self.servo_image_angle,
+                                        0.1, self.servo)
                     self._track_pub.publish(Float64(data=float(st["s"])))
             except TransformException:
                 pass
