@@ -78,6 +78,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from mobile_manipulation.geometry import (facing_yaw, quat_to_yaw, robust_center, search_plan,
                                           turn_command, wrap_angle, yaw_to_quat)
 from mobile_manipulation.standoff_calculator import StandoffCalculator
+from mobile_manipulation.grip_monitor import GripMonitor
 
 MODES = ("full", "arm_only", "nav_only")
 
@@ -120,7 +121,21 @@ class StateMachine(Node):
         self.nav_only_dwell = float(p("nav_only_dwell_sec", 3.0).value)
         self.verify_grasp = bool(p("verify_grasp", True).value)
         self.gripper_joint = p("gripper_joint", "gripper").value
-        self.gripper_empty_threshold = float(p("gripper_empty_threshold", -0.6).value)
+        self.gripper_empty_threshold = float(p("gripper_empty_threshold", -0.85).value)
+        self.grasp_max_attempts = int(p("grasp_max_attempts", 3).value)
+        self.grasp_verify_duration = float(p("grasp_verify_duration_sec", 1.0).value)
+        self.grasp_loss_duration = float(p("grasp_loss_duration_sec", 0.5).value)
+        self.grasp_feedback_age = float(p("grasp_feedback_max_age_sec", 0.5).value)
+        self.grasp_verify_timeout = float(p("grasp_verify_timeout_sec", 3.0).value)
+        self.grasp_verify_samples = int(p("grasp_verify_samples", 5).value)
+        self.grasp_loss_samples = int(p("grasp_loss_samples", 3).value)
+        if (not math.isfinite(self.gripper_empty_threshold) or
+                not 1 <= self.grasp_max_attempts <= 3 or
+                not 0 < self.grasp_feedback_age <= 1.0 or
+                not 0 < self.grasp_loss_duration < self.grasp_verify_timeout or
+                not 0 < self.grasp_verify_duration < self.grasp_verify_timeout or
+                self.grasp_verify_samples < 2 or self.grasp_loss_samples < 2):
+            raise ValueError("invalid grasp monitoring parameters")
         self.object_diameter = float(p("object_diameter", 0.065).value)
         # Search when the block isn't in view (see search_plan in geometry.py).
         self.search_base_turns = int(p("search_base_turns", 5).value)
@@ -175,6 +190,13 @@ class StateMachine(Node):
         }
 
         self._gripper_pos = None
+        self._grip_sample = None
+        self._grip_monitor = None
+        self._grasp_attempts = 0
+        self._verify_deadline = None
+        self._verify_next = None
+        self._blocked_arm_future = None
+        self._nav_generation = 0
         self.create_subscription(JointState, p("joint_states_topic", "/follower/joint_states").value,
                                  self._on_js, qos_profile_sensor_data)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -207,7 +229,14 @@ class StateMachine(Node):
     # --------------------------------------------------------------- plumbing
     def _on_js(self, msg: JointState):
         if self.gripper_joint in msg.name:
-            self._gripper_pos = msg.position[msg.name.index(self.gripper_joint)]
+            i = msg.name.index(self.gripper_joint)
+            if i < len(msg.position):
+                q = float(msg.position[i])
+                self._gripper_pos = q
+                stamp = Time.from_msg(msg.header.stamp).nanoseconds
+                # Keep the newest stamped sample, not a delayed out-of-order packet.
+                if self._grip_sample is None or stamp > self._grip_sample[1]:
+                    self._grip_sample = (q, stamp, time.monotonic())
 
     def _publish(self, text):
         self._state_pub.publish(String(data=text))
@@ -259,12 +288,23 @@ class StateMachine(Node):
 
     def _fail(self, reason: str):
         self.get_logger().error(f"FAILED in {self.state.name}: {reason}")
+        # Never send another arm motion over an outstanding grasp service, or
+        # open/tuck an object whose holding state is uncertain.
+        grip_sensitive = (self._grip_monitor is not None or
+                          (self.verify_grasp and self._use_arm and
+                           self.state in (S.COMPUTE_ARM_IK, S.EXECUTE_GRASP, S.NAV2_DELIVER)))
+        if grip_sensitive and self._pending is not None:
+            label, fut, _ = self._pending
+            if label in self._srv and not fut.done():
+                self._blocked_arm_future = fut
+        self._stop_grip_monitor()
         self._cancel_nav()
         self._stop_turn(False)
         self._search.clear()
-        if self._use_arm and self._srv["tuck"].service_is_ready():
-            self._srv["tuck"].call_async(Trigger.Request())  # best effort, not awaited
+        if not grip_sensitive and self._use_arm and self._srv["tuck"].service_is_ready():
+            self._srv["tuck"].call_async(Trigger.Request())  # original non-grasp recovery
         self.state, self._steps, self._pending, self._sampling = S.IDLE, deque(), None, False
+        self._after = None
         self._publish(f"FAILED: {reason}")
 
     def _call(self, key):
@@ -326,6 +366,7 @@ class StateMachine(Node):
             if goal is None or goal is True:
                 return goal is True
             out = Future()
+            generation = self._nav_generation
 
             handles = []
 
@@ -336,7 +377,7 @@ class StateMachine(Node):
                     out.set_result(rf.result().status == GoalStatus.STATUS_SUCCEEDED)
 
             def on_feedback(fb):
-                if out.done() or not done_fn(fb):
+                if generation != self._nav_generation or out.done() or not done_fn(fb):
                     return
                 out.set_result(True)
                 if handles:
@@ -348,7 +389,8 @@ class StateMachine(Node):
                     out.set_result(False)
                     return
                 handles.append(handle)
-                if out.done():  # finished before the handle arrived
+                if generation != self._nav_generation or out.done():
+                    # The mission may have been canceled before goal acceptance.
                     handle.cancel_goal_async()
                     return
                 self._nav_handle = handle
@@ -646,6 +688,7 @@ class StateMachine(Node):
         return (label, fn, 1.0)
 
     def _cancel_nav(self):
+        self._nav_generation += 1
         if self._nav_handle is not None:
             self._nav_handle.cancel_goal_async()
             self._nav_handle = None
@@ -665,7 +708,11 @@ class StateMachine(Node):
                 if now > deadline:
                     self._fail(f"step '{label}' timed out")
                 return False
-            res = fut.result()
+            try:
+                res = fut.result()
+            except Exception as exc:
+                self._fail(f"step '{label}' raised {exc!r}")
+                return False
             if not self._ok(res):
                 msg = getattr(res, "message", "")
                 self._fail(f"step '{label}' failed{': ' + msg if msg else ''}")
@@ -673,7 +720,11 @@ class StateMachine(Node):
             self._pending = None
         while self._steps:
             label, start, timeout = self._steps.popleft()
-            res = start()
+            try:
+                res = start()
+            except Exception as exc:
+                self._fail(f"step '{label}' raised {exc!r}")
+                return False
             if isinstance(res, bool):
                 if not res:
                     self._fail(f"step '{label}' failed")
@@ -690,12 +741,17 @@ class StateMachine(Node):
         if self.state == S.PERCEIVE_OBJECT and self._sampling:
             self._sample_block()
             return
+        if self._grip_monitor is not None and self._grip_tick():
+            return
         if self._run_steps() and self.state not in (S.IDLE, S.FAILED):
             after, self._after = self._after, None
             if after is not None:
                 after()
 
     def _start(self):
+        self._stop_grip_monitor()
+        self._grasp_attempts = 0
+        self._grip_sample = None
         self._block_map = self._standoff_goal = self._home = None
         self._remeasured = False
         if not self._use_nav:  # arm_only: the block is already in front of the arm
@@ -792,41 +848,121 @@ class StateMachine(Node):
             self._final_approach("final correction"),
         ], after=self._compute_arm_ik)
 
+    def _stop_grip_monitor(self):
+        self._grip_monitor = None
+        self._verify_deadline = None
+        self._verify_next = None
+        return True  # usable as a synchronous step before intentional release
+
     def _compute_arm_ik(self):
+        self._stop_grip_monitor()
+        if self.verify_grasp and self._use_arm:
+            self._grasp_attempts += 1
+            self.get_logger().info(
+                f"Grasp attempt {self._grasp_attempts}/{self.grasp_max_attempts}")
+        # The arm planner requires new target TFs after the scan service returns.
+        # No offsets: every attempt uses the new estimated center and Chase's IK.
         self._enter(S.COMPUTE_ARM_IK,
                     [self._call("open"), self._call("scan_pose"), self._call("compute_ik")],
                     after=self._execute_grasp)
 
-    def _holding_block(self) -> bool:
-        if not self.verify_grasp:
-            return True
-        if self._gripper_pos is None:
-            self.get_logger().warn("no gripper joint state; skipping grasp check")
-            return True
-        holding = self._gripper_pos > self.gripper_empty_threshold
-        if not holding:
-            self.get_logger().error(f"gripper closed to {self._gripper_pos:.2f}: missed the block")
-        return holding
-
     def _execute_grasp(self):
         if not self._use_arm:
-            steps = [self._wait("pretend grasp", self.nav_only_dwell)]
+            self._enter(S.EXECUTE_GRASP, [self._wait("pretend grasp", self.nav_only_dwell)],
+                        after=self._deliver)
+        elif not self.verify_grasp:
+            # Explicit rollback option for supervised comparisons.
+            self._enter(S.EXECUTE_GRASP,
+                        [self._call("pregrasp"), self._call("grasp"), self._call("close"),
+                         self._call("lift"), self._call("carry")], after=self._deliver)
         else:
-            steps = [
-                self._call("pregrasp"), self._call("grasp"),
-                self._call("close"), self._call("lift"),
-                self._check("verify_grasp", self._holding_block),
-                self._call("carry"),  # held up off the floor for the drive back
-            ]
-        self._enter(S.EXECUTE_GRASP, steps, after=self._deliver)
+            self._enter(S.EXECUTE_GRASP,
+                        [self._call("pregrasp"), self._call("grasp"), self._call("close")],
+                        after=self._begin_monitored_lift)
+
+    def _begin_monitored_lift(self):
+        # Only after the close service completes; never count the intentional
+        # open gripper or its closing transient as evidence of success.
+        self._grip_monitor = GripMonitor(
+            self.gripper_empty_threshold, self.grasp_verify_duration,
+            self.grasp_loss_duration, self.grasp_feedback_age,
+            self.grasp_verify_samples, self.grasp_loss_samples,
+            time.monotonic(), self.get_clock().now().nanoseconds)
+        self._enter(S.EXECUTE_GRASP, [self._call("lift")], after=self._verify_after_lift)
+
+    def _verify_after_lift(self):
+        self._begin_grip_window(self._carry_verified, "after lift")
+
+    def _carry_verified(self):
+        # Held up off the floor for the drive back (tuck dragged the plush).
+        self._enter(S.EXECUTE_GRASP, [self._call("carry")], after=self._verify_after_carry)
+
+    def _verify_after_carry(self):
+        # A second settled window prevents starting the base with a newly
+        # slipping grasp that has not yet crossed the loss-duration threshold.
+        self._begin_grip_window(self._deliver, "after carry")
+
+    def _begin_grip_window(self, next_step, label):
+        self._grip_monitor.reset_holding_window()
+        self._verify_deadline = time.monotonic() + self.grasp_verify_timeout
+        self._verify_next = next_step
+        self._publish(f"EXECUTE_GRASP (verifying {label})")
+
+    def _grip_tick(self):
+        """Called at the existing 10 Hz mission tick, including in-flight moves.
+
+        True means this tick was consumed by verification/recovery. During an
+        active arm service, latch evidence but wait for the motion result;
+        never start a competing arm action. A delivery goal is canceled on loss.
+        """
+        m = self._grip_monitor
+        now = time.monotonic()
+        fault = m.update(now, self.get_clock().now().nanoseconds, self._grip_sample)
+        if fault is not None:
+            if self._pending is not None:
+                label, fut, _ = self._pending
+                if label in self._srv:
+                    if not fut.done():
+                        return False  # original timeout handling remains active
+                    try:
+                        result = fut.result()
+                    except Exception:
+                        return False  # original step runner reports failure
+                    if not self._ok(result):
+                        return False  # hardware/planning fault takes precedence
+                    self._pending = None  # successful motion reached a safe boundary
+            if (self.state == S.EXECUTE_GRASP and m.confirmed_empty() and
+                    self._grasp_attempts < self.grasp_max_attempts):
+                self.get_logger().warn(
+                    f"Confirmed missed/lost grasp ({m.reason}); reacquiring object")
+                self._compute_arm_ik()  # base remains parked, fresh IK, no offset
+            else:
+                detail = ("grasp attempts exhausted" if self.state == S.EXECUTE_GRASP
+                          and m.confirmed_empty() else "grasp lost or uncertain")
+                self._fail(f"{detail}: {m.reason}")
+            return True
+        if self._verify_deadline is not None:
+            if m.holding_ready():
+                self.get_logger().info(f"Grasp angle verified: {m.last_q:.3f} rad")
+                next_step = self._verify_next
+                self._verify_deadline = None
+                self._verify_next = None
+                next_step()
+            elif now >= self._verify_deadline:
+                self._fail("grasp verification uncertain: no stable holding or empty evidence")
+            return True
+        return False
 
     def _deliver(self):
         at_start = self.drop_at_start and self._home is not None
         drop = self._home if at_start else tuple(self.drop_pose)
         steps = [
             self._nav("deliver", lambda: drop, close_enough=self.deliver_tolerance or None),
-            self._call("place"), self._call("open"), self._call("lift"), self._call("tuck"),
+            self._call("place"),
         ]
+        if self._grip_monitor is not None:
+            steps.append(self._check("intentional release", self._stop_grip_monitor))
+        steps.extend([self._call("open"), self._call("lift"), self._call("tuck")])
         if self.return_home and self._home is not None and not at_start:
             steps.append(self._nav("home", lambda: self._home))
         self._enter(S.NAV2_DELIVER, steps, after=self._done)
@@ -838,6 +974,11 @@ class StateMachine(Node):
 
     # --------------------------------------------------------------- services
     def _srv_start(self, _req, res):
+        if self._blocked_arm_future is not None:
+            if not self._blocked_arm_future.done():
+                res.success, res.message = False, "previous arm service still active; inspect robot"
+                return res
+            self._blocked_arm_future = None
         if self.state not in (S.IDLE, S.FAILED):
             res.success, res.message = False, f"already running ({self.state.name})"
             return res
