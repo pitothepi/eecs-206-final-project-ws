@@ -3,17 +3,18 @@
 # topics, target_frame and person_height.
 person_detector_node:
   ros__parameters:
-    target_class: person
+    target_class: orange shoe
     # Lab things YOLO-World could otherwise call a person (must NOT include person).
-    distractor_classes: [chair, table, desk, monitor, backpack, coat, door,
-                         whiteboard, trash can, stuffed animal, robot]
+    distractor_classes: [chair, table, desk, monitor, backpack, coat,
+                         door, whiteboard, trash can, stuffed animal,
+                         robot, person]
     block_frame: person      # TF child frame the state machine looks up
     target_frame: base_footprint
     person_height: 1.65      # m: the head plane; the anchor is the box top
     detect_conf: 0.30
     predict_conf: 0.05
-    max_area_frac: 0.9       # people are big in the image when close
-    max_aspect: 5.0          # and tall
+    max_area_frac: 0.5
+    max_aspect: 3.5
     reject_truncated: false  # the held plushie / image edges cut boxes off
     border_margin_px: 5      # box top closer than this to the image top: head cut, skip
     min_area_px: 400
