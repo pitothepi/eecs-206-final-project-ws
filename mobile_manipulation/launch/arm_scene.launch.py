@@ -48,9 +48,10 @@ def _setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("floor_z", default_value="-0.0116",
+        DeclareLaunchArgument("floor_z", default_value="-0.0216",
                               description="floor height in the arm base frame (m); "
-                                          "-0.0116 = arm on the robot (mount_z), 0.0 = bench"),
+                                          "-0.0216 = arm on the robot (mount_z 0.0116 above TB3 base_link, "
+                                          "itself 0.010 above the floor), 0.0 = bench"),
         DeclareLaunchArgument("use_move_group", default_value="true"),
         DeclareLaunchArgument("use_rviz", default_value="true"),
         DeclareLaunchArgument("pipeline_params", default_value=""),
