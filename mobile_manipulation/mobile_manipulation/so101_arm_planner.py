@@ -30,6 +30,7 @@ Requires the team's existing MoveIt bringup:
 Services (all std_srvs/Trigger):
     ~/compute_ik       locate block in arm_base_frame, solve IK for pre-grasp & grasp
     ~/move_to_pregrasp ~/move_to_grasp ~/lift ~/place ~/scan_pose ~/tuck ~/carry
+    ~/present                                (hold the block straight up for a person)
     ~/search_pose ~/scan_left ~/scan_right   (search views: level camera, panned)
     ~/approach_pose                          (re-measure from staging, 35 deg down)
     /open_gripper /close_gripper /toggle_gripper
@@ -135,6 +136,9 @@ class So101ArmPlanner(Node):
         # Carrying the block back: gripper level, straight out the back, tip ~0.245 m from
         # the arm base and ~0.20 m above the floor (tuck drags a held plush on the floor).
         self.carry_joints = list(p("carry_joints", [0.0, -1.57, 1.3, 0.27, 0.0]).value)
+        # Handing the block to a person: arm straight up, fingertips pointing up, tip
+        # ~0.53 m above the arm base and ~7 cm behind it (URDF FK).
+        self.present_joints = list(p("present_joints", [0.0, -0.25, -1.3, -0.05, 0.0]).value)
         # Close-up view before grasping: camera looks down at the floor past the gripper.
         self.scan_joints = list(p("scan_joints", [0.0, -1.0, 0.6, 1.2, 0.0]).value)
         # Search view: camera level and higher, looking straight back (see pipeline.yaml).
@@ -266,6 +270,7 @@ class So101ArmPlanner(Node):
         srv("~/tuck", lambda: self._result(self._forget_target() or
                                            self.execute(self.tuck_joints), "tucked"))
         srv("~/carry", lambda: self._result(self.execute(self.carry_joints), "carry pose"))
+        srv("~/present", lambda: self._result(self.execute(self.present_joints), "present pose"))
         srv("/open_gripper", lambda: self._result(self.set_gripper(self.gripper_open), "opened"))
         srv("/close_gripper", lambda: self._result(self.set_gripper(self.gripper_closed), "closed"))
         srv("/toggle_gripper", self._toggle_gripper)

@@ -35,7 +35,11 @@ successful, and the state fails on a False result or a per-step timeout.
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
   EXECUTE_GRASP    /open_gripper, pre-grasp, grasp, /close_gripper, lift, check, carry
   NAV2_DELIVER     NavigateToPose to drop_pose (or the start pose if drop_at_start),
-                   ~/place, /open_gripper, lift, tuck
+                   deliver_mode handoff (default): ~/present (arm straight up), wait
+                   until a person takes it (jaws close empty, arm tugged, or
+                   ~/release), /open_gripper, tuck; nobody within
+                   handoff_timeout_sec -> place it instead.
+                   deliver_mode place: ~/place, /open_gripper, lift, tuck
                    [, return to start if return_home and not drop_at_start]
 
 Modes (param ``mode``), so the arm and TurtleBot halves can be tested apart:
@@ -50,6 +54,7 @@ open/close is used here because toggling is unsafe if a step was retried.
 
     ros2 service call /state_machine/start  std_srvs/srv/Trigger
     ros2 service call /state_machine/cancel std_srvs/srv/Trigger
+    ros2 service call /state_machine/release std_srvs/srv/Trigger   (let go during a handoff)
     ros2 topic echo /state_machine/state
 """
 
@@ -81,6 +86,7 @@ from mobile_manipulation.servo_backup import (JumpFilter, ServoParams, bearing_e
                                               pan_step, servo_command, tilt_step)
 from mobile_manipulation.standoff_calculator import StandoffCalculator
 from mobile_manipulation.grip_monitor import GripMonitor
+from mobile_manipulation.handoff import HandoffMonitor
 
 MODES = ("full", "arm_only", "nav_only")
 
@@ -153,6 +159,19 @@ class StateMachine(Node):
                 not 0 < self.grasp_verify_duration < self.grasp_verify_timeout or
                 self.grasp_verify_samples < 2 or self.grasp_loss_samples < 2):
             raise ValueError("invalid grasp monitoring parameters")
+        # Delivery: "handoff" holds the block straight up (~/present) until a person
+        # takes it; "place" sets it on the floor (~/place). A handoff nobody takes
+        # within handoff_timeout_sec falls back to placing it.
+        self.deliver_mode = p("deliver_mode", "handoff").value
+        if self.deliver_mode not in ("handoff", "place"):
+            raise ValueError(f"deliver_mode must be handoff or place, got '{self.deliver_mode}'")
+        self.handoff_timeout = float(p("handoff_timeout_sec", 60.0).value)
+        self.handoff_settle = float(p("handoff_settle_sec", 1.5).value)
+        self.handoff_empty_sec = float(p("handoff_empty_sec", 0.3).value)
+        self.handoff_tug_rad = float(p("handoff_tug_rad", 0.10).value)  # 0 = no tug detection
+        self.handoff_release_wait = float(p("handoff_release_wait_sec", 2.0).value)
+        self.arm_joints = list(p("arm_joints", [
+            "shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]).value)
         self.object_diameter = float(p("object_diameter", 0.065).value)
         # Search when the block isn't in view (see search_plan in geometry.py).
         self.search_base_turns = int(p("search_base_turns", 5).value)
@@ -235,6 +254,7 @@ class StateMachine(Node):
             "place": cli(f"{arm_ns}/place"),
             "tuck": cli(f"{arm_ns}/tuck"),
             "carry": cli(f"{arm_ns}/carry"),
+            "present": cli(f"{arm_ns}/present"),
             "open": cli(p("open_gripper_srv", "/open_gripper").value),
             "close": cli(p("close_gripper_srv", "/close_gripper").value),
             "track_start": cli(f"{arm_ns}/track_start"),
@@ -248,6 +268,9 @@ class StateMachine(Node):
         self._gripper_pos = None
         self._grip_sample = None
         self._grip_monitor = None
+        self._arm_q = {}
+        self._handoff = None         # (HandoffMonitor, future, deadline) while waiting
+        self._handoff_timed_out = False
         self._grasp_attempts = 0
         self._verify_deadline = None
         self._verify_next = None
@@ -263,6 +286,7 @@ class StateMachine(Node):
         self._track_pan_pub = self.create_publisher(Float64, f"{arm_ns}/track_pan", 10)
         self.create_service(Trigger, "~/start", self._srv_start)
         self.create_service(Trigger, "~/cancel", self._srv_cancel)
+        self.create_service(Trigger, "~/release", self._srv_release)
 
         self.state = S.IDLE
         self._steps = deque()
@@ -286,6 +310,9 @@ class StateMachine(Node):
 
     # --------------------------------------------------------------- plumbing
     def _on_js(self, msg: JointState):
+        for name, q in zip(msg.name, msg.position):
+            if name in self.arm_joints:
+                self._arm_q[name] = float(q)
         if self.gripper_joint in msg.name:
             i = msg.name.index(self.gripper_joint)
             if i < len(msg.position):
@@ -356,6 +383,7 @@ class StateMachine(Node):
             if label in self._srv and not fut.done():
                 self._blocked_arm_future = fut
         self._stop_grip_monitor()
+        self._handoff = None
         self._cancel_nav()
         self._stop_turn(False)
         self._stop_servo(False)
@@ -967,6 +995,8 @@ class StateMachine(Node):
             return
         if self._grip_monitor is not None and self._grip_tick():
             return
+        if self._handoff is not None:
+            self._handoff_tick()
         if self._run_steps() and self.state not in (S.IDLE, S.FAILED):
             after, self._after = self._after, None
             if after is not None:
@@ -974,6 +1004,7 @@ class StateMachine(Node):
 
     def _start(self):
         self._stop_grip_monitor()
+        self._handoff = None
         self._grasp_attempts = 0
         self._grip_sample = None
         self._block_map = self._standoff_goal = self._home = None
@@ -1196,15 +1227,71 @@ class StateMachine(Node):
     def _deliver(self):
         at_start = self.drop_at_start and self._home is not None
         drop = self._home if at_start else tuple(self.drop_pose)
-        steps = [
-            self._nav("deliver", lambda: drop, close_enough=self.deliver_tolerance or None),
-            self._call("place"),
-        ]
+        steps = [self._nav("deliver", lambda: drop, close_enough=self.deliver_tolerance or None)]
+        if self.deliver_mode == "handoff" and self._use_arm:
+            steps.append(self._call("present"))
+            if self._grip_monitor is not None:
+                # From here on an empty gripper means a person took it, not a drop.
+                steps.append(self._check("handoff", self._stop_grip_monitor))
+            steps.append(self._wait_for_taker())
+            self._enter(S.NAV2_DELIVER, steps, after=lambda: self._after_handoff(at_start))
+            return
+        steps.extend(self._place_steps())
+        steps.extend(self._home_steps(at_start))
+        self._enter(S.NAV2_DELIVER, steps, after=self._done)
+
+    def _place_steps(self):
+        steps = [self._call("place")]
         if self._grip_monitor is not None:
             steps.append(self._check("intentional release", self._stop_grip_monitor))
         steps.extend([self._call("open"), self._call("lift"), self._call("tuck")])
+        return steps
+
+    def _home_steps(self, at_start):
         if self.return_home and self._home is not None and not at_start:
-            steps.append(self._nav("home", lambda: self._home))
+            return [self._nav("home", lambda: self._home)]
+        return []
+
+    def _wait_for_taker(self):
+        """Step: hold still until a person takes the block (HandoffMonitor), someone
+        calls ~/release, or handoff_timeout_sec passes (then _after_handoff places it)."""
+        def start():
+            now = time.monotonic()
+            self._handoff_timed_out = False
+            fut = Future()
+            mon = HandoffMonitor(self.gripper_empty_threshold, self.handoff_empty_sec,
+                                 self.handoff_tug_rad, self.handoff_settle, now)
+            self._handoff = (mon, fut, now + self.handoff_timeout)
+            self.get_logger().info("Holding the block up: take it, or call ~/release")
+            self._publish("NAV2_DELIVER (handoff: take it)")
+            return fut
+        return ("wait for pickup", start, self.handoff_timeout + 5.0)
+
+    def _handoff_tick(self):
+        mon, _, deadline = self._handoff
+        now = time.monotonic()
+        arm = [self._arm_q.get(n) for n in self.arm_joints]
+        if mon.update(now, self._gripper_pos, None if None in arm else arm):
+            self._finish_handoff(f"taken ({mon.reason})")
+        elif now >= deadline:
+            self._handoff_timed_out = True
+            self._finish_handoff(f"nobody took it in {self.handoff_timeout:.0f} s")
+
+    def _finish_handoff(self, reason):
+        _, fut, _ = self._handoff
+        self._handoff = None
+        self.get_logger().info(f"Handoff: {reason}")
+        if not fut.done():
+            fut.set_result(True)
+
+    def _after_handoff(self, at_start):
+        if self._handoff_timed_out:
+            self.get_logger().warn("Nobody took the block; placing it on the floor")
+            steps = self._place_steps()
+        else:
+            steps = [self._call("open"), self._wait("let go", self.handoff_release_wait),
+                     self._call("tuck")]
+        steps.extend(self._home_steps(at_start))
         self._enter(S.NAV2_DELIVER, steps, after=self._done)
 
     def _done(self):
@@ -1225,6 +1312,14 @@ class StateMachine(Node):
         self._start()
         res.success = self.state != S.IDLE
         res.message = "started" if res.success else "failed to start (see /state_machine/state)"
+        return res
+
+    def _srv_release(self, _req, res):
+        if self._handoff is None:
+            res.success, res.message = False, "not holding the block out for a handoff"
+            return res
+        self._finish_handoff("released by ~/release")
+        res.success, res.message = True, "releasing"
         return res
 
     def _srv_cancel(self, _req, res):
