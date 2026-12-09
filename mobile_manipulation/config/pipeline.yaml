@@ -32,7 +32,8 @@ state_machine:
     # Block detection in map: average this many fresh TF samples.
     perceive_samples: 5
     perceive_timeout_sec: 3.0             # per view, then the next search view
-    perceive_max_spread: 0.05
+    perceive_max_spread: 0.05             # m, samples must agree this well up close...
+    perceive_spread_per_m2: 0.015         # ...and to 0.015 * d^2 at d m (13 cm at 3 m, ~1.5 px)
     block_max_age_sec: 1.0
 
     # Search when the block isn't in view: look left/right (arm), then turn the

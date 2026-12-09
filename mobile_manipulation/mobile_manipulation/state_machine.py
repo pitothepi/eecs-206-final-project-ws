@@ -122,6 +122,9 @@ class StateMachine(Node):
             "approach_pose", "search_pose", "scan_left", "scan_right", "scan_pose"]).value)
         self.check_views = list(p("check_views", ["scan_pose", "approach_pose"]).value)
         self.perceive_max_spread = float(p("perceive_max_spread", 0.05).value)
+        # Far away, 1 px of box jitter moves the floor-plane range by ~d^2 / (cam height * fx)
+        # (~9 cm at 3 m): the allowed spread grows to perceive_spread_per_m2 * d^2.
+        self.perceive_spread_per_m2 = float(p("perceive_spread_per_m2", 0.015).value)
         self.block_max_age = float(p("block_max_age_sec", 1.0).value)
         self.nav_timeout = float(p("nav_timeout_sec", 120.0).value)
         self.deliver_tolerance = float(p("deliver_xy_tolerance", 0.35).value)
@@ -428,6 +431,18 @@ class StateMachine(Node):
         t, q = tf.transform.translation, tf.transform.rotation
         return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
 
+    def _spread_limit(self, samples):
+        """Allowed sample spread: perceive_max_spread, or perceive_spread_per_m2 * d^2
+        for a block d m from the robot, whichever is larger."""
+        try:
+            tf = self._tf_buffer.lookup_transform(self.map_frame, self.robot_frame, Time())
+        except TransformException:
+            return self.perceive_max_spread
+        t = tf.transform.translation
+        mid = np.median(np.asarray(samples, dtype=float), axis=0)
+        d = math.hypot(mid[0] - t.x, mid[1] - t.y)
+        return max(self.perceive_max_spread, self.perceive_spread_per_m2 * d * d)
+
     def _spin_to_face_block(self, label="face block", tolerance=None):
         """Step 2: Nav2 Spin so the arm side points at the block from where we stopped.
 
@@ -591,7 +606,7 @@ class StateMachine(Node):
             except TransformException:
                 pass
             if len(samples) >= self.perceive_samples:
-                center, _ = robust_center(samples, self.perceive_max_spread)
+                center, _ = robust_center(samples, self._spread_limit(samples))
                 if center is not None:
                     end(center)
                     return
@@ -801,9 +816,11 @@ class StateMachine(Node):
         except TransformException:
             pass
         if len(self._samples) >= self.perceive_samples:
-            center, spread = robust_center(self._samples, self.perceive_max_spread)
+            limit = self._spread_limit(self._samples)
+            center, spread = robust_center(self._samples, limit)
             if center is None:  # inconsistent detections: start over
-                self.get_logger().warn(f"block samples disagree ({spread * 100:.1f} cm), resampling")
+                self.get_logger().warn(f"block samples disagree ({spread * 100:.1f} cm > "
+                                       f"{limit * 100:.0f} cm), resampling")
                 self._samples, self._stamps = [], set()
             else:
                 self._sampling = False
