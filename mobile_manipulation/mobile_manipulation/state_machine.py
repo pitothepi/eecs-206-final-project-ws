@@ -70,13 +70,15 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.task import Future
 from rclpy.time import Time
 from sensor_msgs.msg import JointState
-from std_msgs.msg import String
+from std_msgs.msg import Float64, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
 from mobile_manipulation.geometry import (facing_yaw, quat_to_yaw, robust_center, search_plan,
                                           turn_command, wrap_angle, yaw_to_quat)
+from mobile_manipulation.servo_backup import (JumpFilter, ServoParams, bearing_error,
+                                              servo_command, tilt_step)
 from mobile_manipulation.standoff_calculator import StandoffCalculator
 from mobile_manipulation.grip_monitor import GripMonitor
 
@@ -172,6 +174,22 @@ class StateMachine(Node):
         self.staging_distance = float(p("staging_distance", 0.7).value)
         self.final_approach_speed = float(p("final_approach_speed", 0.05).value)
         self.min_final_approach = float(p("min_final_approach", 0.02).value)
+        # Final approach: "servo" = one closed-loop backup with the camera on the block
+        # (base keeps it on the center line, arm tilts to keep it in view) until
+        # d_standoff; "staged" = the old re-measure / BackUp / check / BackUp sequence.
+        self.approach_mode = p("approach_mode", "servo").value
+        if self.approach_mode not in ("servo", "staged"):
+            raise ValueError(f"approach_mode must be servo or staged, not {self.approach_mode!r}")
+        sp = ServoParams()
+        self.servo = ServoParams(**{k: float(p(f"servo_{k}", getattr(sp, k)).value)
+                                    for k in sp.__dataclass_fields__})
+        self.servo_timeout = float(p("servo_timeout_sec", 90.0).value)
+        self.servo_lost_sec = float(p("servo_lost_sec", 0.8).value)       # stop the base
+        self.servo_lost_fail_sec = float(p("servo_lost_fail_sec", 6.0).value)  # give up
+        self.servo_lost_ok = float(p("servo_lost_ok_dist", 0.10).value)  # ...unless this close
+        self.servo_settle = int(p("servo_settle_cycles", 5).value)
+        self.camera_frame = p("camera_frame", "wrist_camera_optical_frame").value
+        self._servo = None
         arm_ns = p("arm_planner_ns", "/so101_arm_planner").value.rstrip("/")
 
         self._tf_buffer = Buffer()
@@ -202,6 +220,7 @@ class StateMachine(Node):
             "carry": cli(f"{arm_ns}/carry"),
             "open": cli(p("open_gripper_srv", "/open_gripper").value),
             "close": cli(p("close_gripper_srv", "/close_gripper").value),
+            "track_start": cli(f"{arm_ns}/track_start"),
         }
         bad = [v for v in self.remeasure_views + self.check_views if v not in self._srv]
         if bad:
@@ -222,6 +241,7 @@ class StateMachine(Node):
         self._state_pub = self.create_publisher(String, "~/state", latched)
         self._marker_pub = self.create_publisher(MarkerArray, "~/markers", latched)
         self._cmd_vel_pub = self.create_publisher(Twist, p("cmd_vel_topic", "/cmd_vel").value, 10)
+        self._track_pub = self.create_publisher(Float64, f"{arm_ns}/track_s", 10)
         self.create_service(Trigger, "~/start", self._srv_start)
         self.create_service(Trigger, "~/cancel", self._srv_cancel)
 
@@ -319,6 +339,7 @@ class StateMachine(Node):
         self._stop_grip_monitor()
         self._cancel_nav()
         self._stop_turn(False)
+        self._stop_servo(False)
         self._search.clear()
         if not grip_sensitive and self._use_arm and self._srv["tuck"].service_is_ready():
             self._srv["tuck"].call_async(Trigger.Request())  # original non-grasp recovery
@@ -659,6 +680,101 @@ class StateMachine(Node):
             return goal
         return self._action(label, client, make_goal, self.nav_timeout)
 
+    def _odom_pose(self):
+        """(x, y, yaw) of the robot in odom, or None."""
+        try:
+            tf = self._tf_buffer.lookup_transform(self.odom_frame, self.robot_frame, Time())
+        except TransformException:
+            return None
+        t, q = tf.transform.translation, tf.transform.rotation
+        return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
+
+    def _servo_backup(self, label="servo backup"):
+        """Step: back up to d_standoff while the camera watches the block (in odom,
+        so SLAM jumps don't matter); the base keeps it on the center line and
+        the arm tilts (planner ~/track_s) to keep it vertically centered."""
+        def start():
+            now = time.monotonic()
+            self._servo = {
+                "future": Future(), "label": label, "t0": now, "seen": None, "s": 0.0,
+                "stamp": None, "start_ns": self.get_clock().now().nanoseconds,
+                "filter": JumpFilter(), "settle": 0, "d_err": None, "log": 0.0,
+                "timer": self.create_timer(0.1, self._servo_tick)}
+            self.servo.stop_dist = self._standoff.d_standoff
+            self.get_logger().info(f"{label}: backing in to {self.servo.stop_dist:.2f} m, "
+                                   "tracking the block")
+            return self._servo["future"]
+        return (label, start, self.servo_timeout + 5.0)
+
+    def _servo_tick(self):
+        st = self._servo
+        if st is None:
+            return
+        now = time.monotonic()
+        if now - st["t0"] > self.servo_timeout:
+            self.get_logger().error(f"{st['label']}: timed out")
+            self._stop_servo(False)
+            return
+        fresh = False
+        try:  # block in odom at the image time (compensates the robot's motion)
+            tf = self._tf_buffer.lookup_transform(self.odom_frame, self.block_frame, Time())
+            stamp = Time.from_msg(tf.header.stamp).nanoseconds
+            if stamp != st["stamp"] and stamp > st["start_ns"]:
+                st["stamp"] = stamp
+                t = tf.transform.translation
+                if st["filter"].update((t.x, t.y)):
+                    st["seen"], fresh = now, True
+        except TransformException:
+            pass
+        pose = self._odom_pose()
+        since = now - (st["seen"] if st["seen"] is not None else st["t0"])
+        if pose is None or st["filter"].value is None or since > self.servo_lost_sec:
+            self._cmd_vel_pub.publish(Twist())  # hold still until it's seen again
+            if since > self.servo_lost_fail_sec:
+                close = st["d_err"] is not None and abs(st["d_err"]) <= self.servo_lost_ok
+                self.get_logger().warn(
+                    f"{st['label']}: block lost for {since:.1f} s" +
+                    (f", {st['d_err'] * 100:.0f} cm from the goal: grasping anyway"
+                     if close else ""))
+                self._stop_servo(close)
+            return
+        dist, err = bearing_error(pose[:2], pose[2], st["filter"].value,
+                                  self._standoff.arm_on_back)
+        st["d_err"] = dist - self.servo.stop_dist
+        v, w, done = servo_command(dist, err, self.servo, self._standoff.arm_on_back)
+        st["settle"] = st["settle"] + 1 if done else 0
+        if now - st["log"] > 1.0:
+            st["log"] = now
+            self.get_logger().info(f"{st['label']}: block {dist:.2f} m, bearing "
+                                   f"{math.degrees(err):+.0f} deg, tilt s {st['s']:+.2f}")
+        if st["settle"] >= self.servo_settle:
+            self.get_logger().info(f"{st['label']}: in place, block {dist:.2f} m, "
+                                   f"bearing {math.degrees(err):+.1f} deg")
+            self._stop_servo(True)
+            return
+        cmd = Twist()
+        cmd.linear.x, cmd.angular.z = float(v), float(w)
+        self._cmd_vel_pub.publish(cmd)
+        if fresh:  # tilt the camera toward the block's vertical image position
+            try:
+                c = self._tf_buffer.lookup_transform(self.camera_frame, self.block_frame,
+                                                     Time()).transform.translation
+                if c.z > 0:
+                    st["s"] = tilt_step(st["s"], math.atan2(c.y, c.z), 0.1, self.servo)
+                    self._track_pub.publish(Float64(data=float(st["s"])))
+            except TransformException:
+                pass
+
+    def _stop_servo(self, success):
+        st, self._servo = self._servo, None
+        if st is None:
+            return
+        st["timer"].cancel()
+        self.destroy_timer(st["timer"])
+        self._cmd_vel_pub.publish(Twist())
+        if not st["future"].done():
+            st["future"].set_result(success)
+
     def _wait(self, label, seconds):
         """Step: non-blocking pause."""
         def start():
@@ -880,6 +996,16 @@ class StateMachine(Node):
             self._fail("no robot pose in map (localized?)")
             return
         self._standoff_goal = goal
+        if self.approach_mode == "servo" and self._use_arm and self._use_nav:
+            self._enter(S.NAV2_APPROACH, [
+                self._call("tuck"),
+                self._nav("staging", lambda: self._standoff_goal),  # 1. room to turn
+                self._spin_to_face_block(),                          # 2. aim the arm side
+                self._call("open"),          # the jaw mask assumes an open gripper
+                self._call("track_start"),   # 3. camera on the block, path checked
+                self._servo_backup(),          # 4. back in, watching, to d_standoff
+            ], after=self._compute_arm_ik)
+            return
         self._enter(S.NAV2_APPROACH, [
             self._call("tuck"),
             self._nav("staging", lambda: self._standoff_goal),  # 1. room to turn
@@ -1053,6 +1179,7 @@ def main(args=None):
     finally:
         node._cancel_nav()
         node._stop_turn(False)
+        node._stop_servo(False)
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

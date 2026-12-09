@@ -60,6 +60,22 @@ state_machine:
     staging_distance: 0.7                 # TUNE: room for the robot + arm to turn in place
     final_approach_speed: 0.05            # m/s for step 3
     min_final_approach: 0.02              # m: skip step 3 if already this close to d_standoff
+    # servo: after the spin, ONE closed-loop backup with the camera on the block: the
+    # base turns to keep it on the center line and backs in to d_standoff, the arm
+    # tilts along search(-1) / approach(0) / scan(1) poses to keep it in view.
+    # staged: the old re-measure / BackUp / check / BackUp sequence (steps above).
+    approach_mode: servo
+    servo_v_max: 0.06                     # m/s backing speed (kv 0.5/s near the end)
+    servo_v_min: 0.015                    # TUNE: slowest speed that still moves
+    servo_w_max: 0.4                      # rad/s turning to center the block
+    servo_turn_first: 0.35                # rad: turn in place (no backing) above this
+    servo_dist_tol: 0.02                  # m, and servo_angle_tol (rad), to finish
+    servo_angle_tol: 0.05
+    servo_k_tilt: 1.0                     # camera tilt gain (s per rad per s)
+    servo_lost_sec: 0.8                   # block unseen this long: base stops
+    servo_lost_fail_sec: 6.0              # ...this long: give up, unless within
+    servo_lost_ok_dist: 0.10              # this of d_standoff (then grasp anyway)
+    servo_timeout_sec: 90.0
 
     # Experimental feedback check; calibrate empty vs holding on the real plushie.
     verify_grasp: true                     # false = original one-attempt behavior
