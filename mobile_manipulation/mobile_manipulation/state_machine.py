@@ -61,7 +61,7 @@ from enum import Enum
 import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import TransformStamped, Twist
+from geometry_msgs.msg import Twist
 from builtin_interfaces.msg import Duration
 from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose, Spin
 from rclpy.action import ActionClient
@@ -72,7 +72,7 @@ from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
-from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
+from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
 from mobile_manipulation.geometry import (facing_yaw, quat_to_yaw, robust_center, search_plan,
@@ -201,28 +201,12 @@ class StateMachine(Node):
         self._publish("IDLE")
         self.create_timer(0.1, self._tick)
         self.create_timer(0.05, self._turn_loop)  # 20 Hz, like the lab 8 controller
-        # Best block estimate as a TF frame (map -> block_estimate), for so101_arm_planner
-        # to grasp at when the block isn't detectable up close (fills the frame, occluded).
-        self.estimate_frame = p("block_estimate_frame", "block_estimate").value
-        self._tf_pub = TransformBroadcaster(self)
-        self.create_timer(0.2, self._broadcast_estimate)
         self.get_logger().info(f"state_machine ready (mode {self.mode}): ~/start, ~/cancel, ~/state")
 
     # --------------------------------------------------------------- plumbing
     def _on_js(self, msg: JointState):
         if self.gripper_joint in msg.name:
             self._gripper_pos = msg.position[msg.name.index(self.gripper_joint)]
-
-    def _broadcast_estimate(self):
-        if self._block_map is None or not self.estimate_frame:
-            return
-        t = TransformStamped()
-        t.header.stamp = self.get_clock().now().to_msg()
-        t.header.frame_id, t.child_frame_id = self.map_frame, self.estimate_frame
-        t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = (
-            float(v) for v in self._block_map[:3])
-        t.transform.rotation.w = 1.0
-        self._tf_pub.sendTransform(t)
 
     def _publish(self, text):
         self._state_pub.publish(String(data=text))

@@ -41,7 +41,6 @@ import struct
 import threading
 from typing import Dict, List, Optional
 
-import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration as DurationMsg
@@ -61,9 +60,7 @@ from shape_msgs.msg import Mesh, MeshTriangle, SolidPrimitive
 from geometry_msgs.msg import Point
 from geometry_msgs.msg import Pose
 from std_srvs.srv import Trigger
-from rclpy.duration import Duration
-from rclpy.time import Time
-from tf2_ros import Buffer, TransformException, TransformListener
+from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from mobile_manipulation.block_locator import BlockLocator
@@ -100,10 +97,6 @@ class So101ArmPlanner(Node):
         # "base_link"; targets are computed in arm_base_frame, which is the same frame.
         self.ik_frame = p("ik_frame", "base_link").value
         self.block_frame = p("block_frame", "block").value
-        # Not detected at grasp time (too close: fills the frame; occluded): grasp at the
-        # state machine's last estimate instead (TF frame, map-fixed). "" = fail instead.
-        self.block_fallback_frame = p("block_fallback_frame", "block_estimate").value
-        self.block_fallback_max_age = float(p("block_fallback_max_age_sec", 2.0).value)
         self.floor_frame = p("floor_frame", "").value  # "" -> use bench_floor_z
         self.bench_floor_z = float(p("bench_floor_z", 0.0).value)
         self.joint_names: List[str] = list(p("arm_joints", [
@@ -448,12 +441,8 @@ class So101ArmPlanner(Node):
         if (self.add_floor or self.body_boxes) and not self._apply_scene(wait=True):
             self.get_logger().warn("couldn't update the MoveIt world (floor); IK without it")
         block = self._locator.locate(self.arm_base_frame)
-        source = "seen"
         if block is None:
-            block = self._fallback_block()
-            if block is None:
-                return False, f"block not visible in {self.arm_base_frame}"
-            source = f"last known ({self.block_fallback_frame})"
+            return False, f"block not visible in {self.arm_base_frame}"
         z_pre, z_grasp = wrist_z_targets(block[2], self.gripper_length, self.pre_grasp_clearance,
                                          self.table_clearance, self._floor_z(),
                                          self.min_floor_clearance)
@@ -464,28 +453,8 @@ class So101ArmPlanner(Node):
             return False, (f"IK failed at every tilt (block {r:.2f} m from the arm base); "
                            f"re-park closer or allow more tilt (grasp_tilts_deg)")
         self._pregrasp, self._grasp, tilt = found
-        return True, (f"block {source} ({block[0]:.3f}, {block[1]:.3f}, {block[2]:.3f}); "
+        return True, (f"block ({block[0]:.3f}, {block[1]:.3f}, {block[2]:.3f}); "
                       f"z_pre {z_pre:.3f}, z_grasp {z_grasp:.3f}, tilt {math.degrees(tilt):.0f} deg")
-
-    def _fallback_block(self):
-        """Last block estimate (block_fallback_frame) in arm_base_frame, if it is being
-        published (fresh); else None."""
-        if not self.block_fallback_frame:
-            return None
-        try:
-            tf = self._tf_buffer.lookup_transform(self.arm_base_frame, self.block_fallback_frame,
-                                                  Time(), timeout=Duration(seconds=0.5))
-        except TransformException as e:
-            self.get_logger().warn(f"block not visible and no {self.block_fallback_frame}: {e}")
-            return None
-        age = (self.get_clock().now() - Time.from_msg(tf.header.stamp)).nanoseconds / 1e9
-        if age > self.block_fallback_max_age:
-            self.get_logger().warn(f"{self.block_fallback_frame} is {age:.1f} s old; not using it")
-            return None
-        t = tf.transform.translation
-        self.get_logger().warn(f"block not visible; grasping at the last estimate "
-                               f"({t.x:.3f}, {t.y:.3f}, {t.z:.3f}) in {self.arm_base_frame}")
-        return np.array([t.x, t.y, t.z])
 
     def _tilted_ik(self, xy, z_pre, z_low):
         """Pre-grasp and low IK at xy: each tilt in grasp_tilts (least first), each
