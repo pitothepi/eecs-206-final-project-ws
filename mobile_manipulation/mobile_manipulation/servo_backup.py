@@ -31,6 +31,10 @@ class ServoParams:
     tilt_rate_max: float = 0.4   # s per second
     s_min: float = -1.0          # search pose
     s_max: float = 1.0           # scan pose
+    k_pan: float = 1.5           # rad of arm pan offset per rad of horizontal image angle per s
+    pan_rate_max: float = 0.5    # rad/s
+    pan_min: float = -0.3        # rad, offset added to shoulder_pan along the tilt path
+    pan_max: float = 0.6         # (the planner collision-checks this whole range)
 
 
 def bearing_error(robot_xy, robot_yaw, block_xy, back: bool = True) -> Tuple[float, float]:
@@ -65,6 +69,14 @@ def tilt_step(s: float, vert_angle: float, dt: float, p: ServoParams) -> float:
     block below the center (optical y down), so tilt further down (s up)."""
     rate = max(-p.tilt_rate_max, min(p.tilt_rate_max, p.k_tilt * vert_angle))
     return max(p.s_min, min(p.s_max, s + rate * dt))
+
+
+def pan_step(pan: float, horiz_angle: float, dt: float, p: ServoParams) -> float:
+    """Move the arm pan offset to bring the block to the target image column.
+    horiz_angle > 0: block right of the target (optical x right); a positive pan
+    offset moves it left (about 1 rad of image angle per rad of pan)."""
+    rate = max(-p.pan_rate_max, min(p.pan_rate_max, p.k_pan * horiz_angle))
+    return max(p.pan_min, min(p.pan_max, pan + rate * dt))
 
 
 class JumpFilter:

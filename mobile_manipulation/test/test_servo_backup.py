@@ -4,7 +4,7 @@ import math
 import pytest
 
 from mobile_manipulation.servo_backup import (JumpFilter, ServoParams, bearing_error,
-                                              servo_command, tilt_step)
+                                              pan_step, servo_command, tilt_step)
 
 P = ServoParams()
 
@@ -71,6 +71,14 @@ def test_tilt_moves_toward_the_block_and_saturates():
     assert tilt_step(0.0, -0.2, 0.1, P) < 0.0         # above center: tilt up
     assert tilt_step(0.99, 1.0, 1.0, P) == P.s_max
     assert tilt_step(0.0, 10.0, 0.1, P) == pytest.approx(P.tilt_rate_max * 0.1)
+
+
+def test_pan_step_direction_and_limits():
+    assert pan_step(0.0, 0.2, 0.1, P) > 0.0           # right of target: pan (moves it left)
+    assert pan_step(0.0, -0.2, 0.1, P) < 0.0
+    assert pan_step(P.pan_max - 0.01, 1.0, 1.0, P) == P.pan_max
+    assert pan_step(P.pan_min + 0.01, -1.0, 1.0, P) == P.pan_min
+    assert pan_step(0.0, 10.0, 0.1, P) == pytest.approx(P.pan_rate_max * 0.1)
 
 
 def test_jump_filter_rejects_single_outlier_and_resets_on_persistent_jump():

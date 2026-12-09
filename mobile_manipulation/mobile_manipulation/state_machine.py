@@ -78,7 +78,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from mobile_manipulation.geometry import (facing_yaw, quat_to_yaw, robust_center, search_plan,
                                           turn_command, wrap_angle, yaw_to_quat)
 from mobile_manipulation.servo_backup import (JumpFilter, ServoParams, bearing_error,
-                                              servo_command, tilt_step)
+                                              pan_step, servo_command, tilt_step)
 from mobile_manipulation.standoff_calculator import StandoffCalculator
 from mobile_manipulation.grip_monitor import GripMonitor
 
@@ -198,6 +198,10 @@ class StateMachine(Node):
         # axis (negative = above center). -9 deg ~ row 120 of 360 (fy 411, cy 186): above
         # the moving jaw's tip (row ~225), which otherwise occludes it up close.
         self.servo_image_angle = math.radians(float(p("servo_image_angle_deg", -9.0).value))
+        # ...and horizontally (negative = left of center): -14 deg ~ column 225 of 640,
+        # left of the moving jaw (columns ~385-540). The arm pans to hold it there.
+        self.servo_image_h_angle = math.radians(
+            float(p("servo_image_h_angle_deg", -14.0).value))
         self._servo = None
         arm_ns = p("arm_planner_ns", "/so101_arm_planner").value.rstrip("/")
 
@@ -252,6 +256,7 @@ class StateMachine(Node):
         self._marker_pub = self.create_publisher(MarkerArray, "~/markers", latched)
         self._cmd_vel_pub = self.create_publisher(Twist, p("cmd_vel_topic", "/cmd_vel").value, 10)
         self._track_pub = self.create_publisher(Float64, f"{arm_ns}/track_s", 10)
+        self._track_pan_pub = self.create_publisher(Float64, f"{arm_ns}/track_pan", 10)
         self.create_service(Trigger, "~/start", self._srv_start)
         self.create_service(Trigger, "~/cancel", self._srv_cancel)
 
@@ -711,7 +716,7 @@ class StateMachine(Node):
                 self.get_logger().error(f"{label}: no tracked block estimate")
                 return False
             self._servo = {
-                "future": Future(), "label": label, "t0": now, "seen": None, "s": 0.0,
+                "future": Future(), "label": label, "t0": now, "seen": None, "s": 0.0, "pan": 0.0,
                 "stamp": None, "start_ns": self.get_clock().now().nanoseconds,
                 "filter": JumpFilter(), "settle": 0, "d_err": None, "log": 0.0,
                 "blind": blind, "timer": self.create_timer(0.1, self._servo_tick)}
@@ -771,7 +776,8 @@ class StateMachine(Node):
         if now - st["log"] > 1.0:
             st["log"] = now
             self.get_logger().info(f"{st['label']}: block {dist:.2f} m, bearing "
-                                   f"{math.degrees(err):+.0f} deg, tilt s {st['s']:+.2f}")
+                                   f"{math.degrees(err):+.0f} deg, tilt s {st['s']:+.2f}, "
+                                   f"pan {st['pan']:+.2f}")
         if st["settle"] >= self.servo_settle:
             self.get_logger().info(f"{st['label']}: in place, block {dist:.2f} m, "
                                    f"bearing {math.degrees(err):+.1f} deg")
@@ -787,7 +793,11 @@ class StateMachine(Node):
                 if c.z > 0:
                     st["s"] = tilt_step(st["s"], math.atan2(c.y, c.z) - self.servo_image_angle,
                                         0.1, self.servo)
-                    self._track_pub.publish(Float64(data=float(st["s"])))
+                    st["pan"] = pan_step(st["pan"],
+                                         math.atan2(c.x, c.z) - self.servo_image_h_angle,
+                                         0.1, self.servo)
+                    self._track_pan_pub.publish(Float64(data=float(st["pan"])))  # before s:
+                    self._track_pub.publish(Float64(data=float(st["s"])))  # s sends the goal
             except TransformException:
                 pass
 
