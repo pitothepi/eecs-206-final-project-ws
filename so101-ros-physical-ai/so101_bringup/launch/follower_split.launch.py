@@ -174,7 +174,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "cam_wrist_rpy",
-                default_value="-1.468267 1.132001 -1.457625",
+                default_value="-1.570796 1.134464 -1.570796",
                 description="Wrist camera orientation relative to gripper_link (fixed jaw) (roll pitch yaw radians)",
             ),
             DeclareLaunchArgument("use_rviz", default_value="true"),
