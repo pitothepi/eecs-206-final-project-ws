@@ -63,7 +63,7 @@ state_machine:
     verify_grasp: true                     # false = original one-attempt behavior
     object_diameter: 0.10                 # plushie ~10 cm, unmeasured; RViz marker size (mission.launch overrides)
     gripper_empty_threshold: -0.85         # > threshold suggests holding; provisional
-    grasp_max_attempts: 3                 # initial attempt + at most two retries
+    grasp_max_attempts: 6                 # initial attempt + at most five retries
     grasp_verify_duration_sec: 1.0        # stable window after lift and tuck
     grasp_loss_duration_sec: 0.5           # consecutive empty feedback before loss
     grasp_feedback_max_age_sec: 0.5       # timestamp/receipt gap; stale = uncertain
