@@ -235,6 +235,11 @@ class So101ArmPlanner(Node):
         self.track_pan_min = float(p("track_pan_min", -0.3).value)
         self.track_pan_max = float(p("track_pan_max", 0.6).value)
         self._track_pan = 0.0
+        # Past scan (s 1..2): a steeper look-down, so the block stays in view (left of
+        # the jaws, off the bottom edge) down to ~0.33 m. Dropped (s <= 1) if it collides.
+        self.close_joints = [float(v) for v in p("close_joints",
+                                                  [0.126, -1.545, 0.977, 1.467, 0.0]).value]
+        self._track_s_max = 2.0
         self.create_subscription(Float64, "~/track_s", self._on_track_s, 10,
                                  callback_group=cb)
         self.create_subscription(Float64, "~/track_pan", self._on_track_pan, 10,
@@ -718,22 +723,30 @@ class So101ArmPlanner(Node):
                       f"in {self.arm_base_frame}")
 
     def _track_point(self, s: float, pan: float = 0.0) -> List[float]:
-        s = max(-1.0, min(1.0, float(s)))
+        """s: -1 search, 0 approach, 1 scan, 2 close (straight joint-space segments)."""
+        s = max(-1.0, min(self._track_s_max, float(s)))
         pan = max(self.track_pan_min, min(self.track_pan_max, float(pan)))
-        a = self.approach_joints
-        b = self.scan_joints if s >= 0 else self.search_joints
-        k = abs(s)
+        if s > 1.0:
+            a, b, k = self.scan_joints, self.close_joints, s - 1.0
+        else:
+            a = self.approach_joints
+            b = self.scan_joints if s >= 0 else self.search_joints
+            k = abs(s)
         q = [float(x + k * (y - x)) for x, y in zip(a, b)]
         q[0] += pan  # shoulder_pan
         return q
 
     def _track_grid_clear(self) -> Optional[bool]:
-        """Collision-check the tracking range: s every 0.1, pan offset every ~0.1 rad."""
+        """Collision-check the tracking range: s every 0.1, pan offset every ~0.1 rad.
+        A collision past scan (s > 1) only drops the close segment."""
         if not self._valid_cli.wait_for_service(timeout_sec=5.0):
             return None
         base = self._joint_state()
         n_pan = max(1, int(math.ceil((self.track_pan_max - self.track_pan_min) / 0.1)))
-        for i in range(-10, 11):
+        self._track_s_max = 2.0
+        for i in range(-10, 21):
+            if i > 10 and self._track_s_max <= 1.0:
+                break
             for j in range(n_pan + 1):
                 pan = self.track_pan_min + j * (self.track_pan_max - self.track_pan_min) / n_pan
                 res = self._state_check(base, self._track_point(i / 10.0, pan))
@@ -742,6 +755,13 @@ class So101ArmPlanner(Node):
                 if not res.valid:
                     hits = sorted({tuple(sorted((c.contact_body_1, c.contact_body_2)))
                                    for c in res.contacts})
+                    if i > 10:
+                        self.get_logger().warn(
+                            f"close tracking pose collides at s {i / 10:+.1f}, pan {pan:+.2f} "
+                            f"({', '.join(f'{x}/{y}' for x, y in hits) or 'invalid state'}); "
+                            "tracking only to the scan pose (fix close_joints)")
+                        self._track_s_max = 1.0
+                        break
                     self.get_logger().error(
                         f"tracking range collides at s {i / 10:+.1f}, pan {pan:+.2f} ("
                         f"{', '.join(f'{x}/{y}' for x, y in hits) or 'invalid state'})")

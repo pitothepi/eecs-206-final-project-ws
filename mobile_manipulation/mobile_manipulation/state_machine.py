@@ -1042,9 +1042,9 @@ class StateMachine(Node):
                 self._call("open"),          # the jaw mask assumes an open gripper
                 self._call("track_start"),   # 3. camera on the block, path checked
                 self._servo_backup(),          # 4. back in, watching, to d_standoff + margin
+                self._call("remember_target"),  # 5. fix from the last view (odom)
             ] + ([
-                self._call("remember_target"),  # 5. fix from the clean view (odom)
-                self._servo_backup("final backup", blind=True),  # 6. the last bit, blind
+                self._servo_backup("final backup", blind=True),  # 6. optional: the rest blind
             ] if self.servo_view_margin > 0 else []), after=self._compute_arm_ik)
             return
         self._enter(S.NAV2_APPROACH, [
