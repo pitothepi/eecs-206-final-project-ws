@@ -116,15 +116,17 @@ class StateMachine(Node):
         # Arm views (so101_arm_planner services) tried in order until the block is seen.
         # Re-measure from staging: the long-range estimate can be far off (usually short),
         # so after the usual view look farther (search_pose: camera level), then panned
-        # left/right, then close (scan_pose). Check after the backup: close first, then
-        # the approach view in case the backup stopped short.
+        # left/right. Not scan_pose: from staging the block is >1 m away, beyond what it
+        # sees (~0.5 m), so anything it reports there is false (it was: the jaw).
+        # Check after the backup: close first, then the approach view in case the
+        # backup stopped short.
         self.remeasure_views = list(p("remeasure_views", [
-            "approach_pose", "search_pose", "scan_left", "scan_right", "scan_pose"]).value)
+            "approach_pose", "search_pose", "scan_left", "scan_right"]).value)
         self.check_views = list(p("check_views", ["scan_pose", "approach_pose"]).value)
         self.perceive_max_spread = float(p("perceive_max_spread", 0.05).value)
         # Far away, 1 px of box jitter moves the floor-plane range by ~d^2 / (cam height * fx)
         # (~9 cm at 3 m): the allowed spread grows to perceive_spread_per_m2 * d^2.
-        self.perceive_spread_per_m2 = float(p("perceive_spread_per_m2", 0.015).value)
+        self.perceive_spread_per_m2 = float(p("perceive_spread_per_m2", 0.03).value)
         # Share of the samples that must agree (the rest are flicker frames, ignored).
         self.perceive_min_inliers = float(p("perceive_min_inliers", 0.6).value)
         self.block_max_age = float(p("block_max_age_sec", 1.0).value)
@@ -587,6 +589,7 @@ class StateMachine(Node):
         start_ns = self.get_clock().now().nanoseconds
         deadline = time.monotonic() + self.perceive_timeout
         samples, stamps, state = [], set(), {"timer": None}
+        diag = {"seen": 0, "tf_err": None, "spread": None, "limit": None}
 
         def end(center):
             if state["timer"] is not None:
@@ -603,18 +606,28 @@ class StateMachine(Node):
                 stamp = Time.from_msg(tf.header.stamp).nanoseconds
                 if stamp > start_ns and stamp not in stamps:
                     stamps.add(stamp)
+                    diag["seen"] += 1
                     t = tf.transform.translation
                     samples.append((t.x, t.y, t.z))
-            except TransformException:
-                pass
+            except TransformException as e:
+                diag["tf_err"] = str(e).split("\n")[0][:120]
             if len(samples) >= self.perceive_samples:
-                center, _ = robust_center(samples, self._spread_limit(samples),
-                                          self.perceive_min_inliers)
+                limit = self._spread_limit(samples)
+                center, spread = robust_center(samples, limit, self.perceive_min_inliers)
                 if center is not None:
                     end(center)
                     return
+                diag["spread"] = spread if diag["spread"] is None else min(diag["spread"], spread)
+                diag["limit"] = limit
                 samples.pop(0)  # slide: drop the oldest, try again on the next one
             if time.monotonic() > deadline:
+                why = f"{diag['seen']} fresh samples"
+                if diag["spread"] is not None:
+                    why += (f", never {self.perceive_min_inliers:.0%} agreeing (best "
+                            f"{diag['spread'] * 100:.1f} cm > {diag['limit'] * 100:.0f} cm)")
+                if diag["seen"] == 0 and diag["tf_err"]:
+                    why += f"; last TF error: {diag['tf_err']}"
+                self.get_logger().info(f"view gave no position: {why}")
                 end(None)
         state["timer"] = self.create_timer(0.05, poll)  # faster than the detector
 

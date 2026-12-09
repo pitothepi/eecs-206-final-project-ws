@@ -33,7 +33,7 @@ state_machine:
     perceive_samples: 5
     perceive_timeout_sec: 3.0             # per view, then the next search view
     perceive_max_spread: 0.05             # m, samples must agree this well up close...
-    perceive_spread_per_m2: 0.015         # ...and to 0.015 * d^2 at d m (13 cm at 3 m, ~1.5 px)
+    perceive_spread_per_m2: 0.03          # ...and to 0.03 * d^2 at d m (12 cm at 2 m, 27 cm at 3 m)
     perceive_min_inliers: 0.6             # share of the samples that must agree (3 of 5)
     block_max_age_sec: 1.0
 
