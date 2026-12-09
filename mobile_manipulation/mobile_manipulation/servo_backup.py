@@ -30,7 +30,7 @@ class ServoParams:
     k_tilt: float = 1.0          # s per rad of vertical image angle per second
     tilt_rate_max: float = 0.4   # s per second
     s_min: float = -1.0          # search pose
-    s_max: float = 1.0           # scan pose
+    s_max: float = 2.0           # 1 scan pose, 2 close pose (planner close_joints)
     k_pan: float = 1.5           # rad of arm pan offset per rad of horizontal image angle per s
     pan_rate_max: float = 0.5    # rad/s
     pan_min: float = -0.3        # rad, offset added to shoulder_pan along the tilt path

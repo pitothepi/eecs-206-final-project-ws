@@ -69,7 +69,7 @@ def test_closed_loop_simulation_reaches_the_goal():
 def test_tilt_moves_toward_the_block_and_saturates():
     assert tilt_step(0.0, 0.2, 0.1, P) > 0.0          # below center: tilt down
     assert tilt_step(0.0, -0.2, 0.1, P) < 0.0         # above center: tilt up
-    assert tilt_step(0.99, 1.0, 1.0, P) == P.s_max
+    assert tilt_step(P.s_max - 0.01, 1.0, 1.0, P) == P.s_max
     assert tilt_step(0.0, 10.0, 0.1, P) == pytest.approx(P.tilt_rate_max * 0.1)
 
 
