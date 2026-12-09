@@ -73,7 +73,12 @@ state_machine:
     servo_turn_first: 0.35                # rad: turn in place (no backing) above this
     servo_dist_tol: 0.01                  # m, and servo_angle_tol (rad), to finish
     servo_angle_tol: 0.05
-    servo_k_tilt: 1.0                     # camera tilt gain (s per rad per s)
+    servo_k_tilt: 3.0                     # camera tilt gain (s per rad per s); fast enough
+    servo_tilt_rate_max: 0.8              # to hold the block's image row at 12 cm/s
+    servo_image_h_angle_deg: -14.0        # ...and this far LEFT (~column 225 of 640), left of
+                                          # the moving jaw; the arm pans to hold it there
+    servo_pan_min: -0.3                   # rad, arm pan offset range (keep = the planner's
+    servo_pan_max: 0.6                    # track_pan_min/max, which it collision-checks)
     servo_image_angle_deg: -9.0           # keep the block this far ABOVE the image center
                                           # (~row 120 of 360), clear of the moving jaw's tip
     servo_lost_sec: 0.8                   # block unseen this long: base stops
@@ -154,6 +159,8 @@ so101_arm_planner:
     search_pan_offset: 0.6                # rad: scan_left / scan_right pan the search pose
     # Re-measure from the staging pose before backing in: camera ~35 deg down,
     # ~0.27 m up, floor ~0.4-1.4 m behind the robot (then scan_joints if not seen).
+    track_pan_min: -0.3                         # servo tracking: pan offset range added to
+    track_pan_max: 0.6                          # shoulder_pan, collision-checked at track_start
     approach_joints: [-0.54, -0.5, 0.1, 1.06, 0.0]
     tuck_joints: [0.0, -1.57, 1.57, 0.75, 0.0]  # SRDF "rest"; TUNE: stay below the LiDAR
 

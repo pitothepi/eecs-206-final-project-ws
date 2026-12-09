@@ -230,7 +230,14 @@ class So101ArmPlanner(Node):
         self._track_last = 0.0
         self.track_rate_hz = float(p("track_rate_hz", 5.0).value)
         self.track_move_sec = float(p("track_move_sec", 0.35).value)
+        # Pan offset (shoulder_pan) on top of the tilt path, to hold the block left of the
+        # jaws in the image. track_start collision-checks the whole s x pan range.
+        self.track_pan_min = float(p("track_pan_min", -0.3).value)
+        self.track_pan_max = float(p("track_pan_max", 0.6).value)
+        self._track_pan = 0.0
         self.create_subscription(Float64, "~/track_s", self._on_track_s, 10,
+                                 callback_group=cb)
+        self.create_subscription(Float64, "~/track_pan", self._on_track_pan, 10,
                                  callback_group=cb)
 
         srv = lambda name, fn: self.create_service(Trigger, name, self._guarded(fn), callback_group=cb)
@@ -553,6 +560,20 @@ class So101ArmPlanner(Node):
                 return None
             return [self._joints[n] for n in self.joint_names]
 
+    def _state_check(self, base: JointState, q: List[float]):
+        """/check_state_validity for arm joints q (rest from base); None on timeout."""
+        req = GetStateValidity.Request()
+        req.group_name = self.group
+        js = JointState(name=list(base.name), position=list(base.position))
+        for name, v in zip(self.joint_names, q):
+            if name in js.name:
+                js.position[js.name.index(name)] = v
+            else:
+                js.name.append(name)
+                js.position.append(v)
+        req.robot_state.joint_state = js
+        return self._wait(self._valid_cli.call_async(req), 5.0)
+
     def _straight_path_clear(self, target: List[float]) -> Optional[bool]:
         """True if every sample of the straight joint-space move (start excluded) is
         collision-free; False if one isn't; None if it can't be checked."""
@@ -696,12 +717,36 @@ class So101ArmPlanner(Node):
         return True, (f"remembered block ({block[0]:.3f}, {block[1]:.3f}, {block[2]:.3f}) "
                       f"in {self.arm_base_frame}")
 
-    def _track_point(self, s: float) -> List[float]:
+    def _track_point(self, s: float, pan: float = 0.0) -> List[float]:
         s = max(-1.0, min(1.0, float(s)))
+        pan = max(self.track_pan_min, min(self.track_pan_max, float(pan)))
         a = self.approach_joints
         b = self.scan_joints if s >= 0 else self.search_joints
         k = abs(s)
-        return [float(x + k * (y - x)) for x, y in zip(a, b)]
+        q = [float(x + k * (y - x)) for x, y in zip(a, b)]
+        q[0] += pan  # shoulder_pan
+        return q
+
+    def _track_grid_clear(self) -> Optional[bool]:
+        """Collision-check the tracking range: s every 0.1, pan offset every ~0.1 rad."""
+        if not self._valid_cli.wait_for_service(timeout_sec=5.0):
+            return None
+        base = self._joint_state()
+        n_pan = max(1, int(math.ceil((self.track_pan_max - self.track_pan_min) / 0.1)))
+        for i in range(-10, 11):
+            for j in range(n_pan + 1):
+                pan = self.track_pan_min + j * (self.track_pan_max - self.track_pan_min) / n_pan
+                res = self._state_check(base, self._track_point(i / 10.0, pan))
+                if res is None:
+                    return None
+                if not res.valid:
+                    hits = sorted({tuple(sorted((c.contact_body_1, c.contact_body_2)))
+                                   for c in res.contacts})
+                    self.get_logger().error(
+                        f"tracking range collides at s {i / 10:+.1f}, pan {pan:+.2f} ("
+                        f"{', '.join(f'{x}/{y}' for x, y in hits) or 'invalid state'})")
+                    return False
+        return True
 
     def _track_start(self):
         """Move to the approach view and collision-check the tracking path both ways."""
@@ -713,8 +758,16 @@ class So101ArmPlanner(Node):
                 return False, "can't collision-check the tracking path"
             if not clear:
                 return False, f"tracking path approach -> {name} pose collides"
+        clear = self._track_grid_clear()
+        if not clear:
+            return False, ("tracking pan range collides (narrow track_pan_min/max)"
+                           if clear is False else "can't collision-check the tracking range")
+        self._track_pan = 0.0
         self._track_active = True
         return True, "tracking (s = 0, approach pose)"
+
+    def _on_track_pan(self, msg: Float64):
+        self._track_pan = float(msg.data)  # used by the next ~/track_s goal
 
     def _on_track_s(self, msg: Float64):
         """Follow the tracking path: a short trajectory to s, replacing the last one."""
@@ -729,7 +782,7 @@ class So101ArmPlanner(Node):
             goal = FollowJointTrajectory.Goal()
             goal.trajectory.joint_names = list(self.joint_names)
             goal.trajectory.points = [JointTrajectoryPoint(
-                positions=self._track_point(msg.data),
+                positions=self._track_point(msg.data, self._track_pan),
                 time_from_start=_duration(self.track_move_sec))]
             self._traj_ac.send_goal_async(goal)
             self._track_last = now
