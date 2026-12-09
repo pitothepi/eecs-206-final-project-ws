@@ -65,8 +65,10 @@ state_machine:
     # tilts along search(-1) / approach(0) / scan(1) poses to keep it in view.
     # staged: the old re-measure / BackUp / check / BackUp sequence (steps above).
     approach_mode: servo
-    servo_v_max: 0.06                     # m/s backing speed (kv 0.5/s near the end)
-    servo_v_min: 0.015                    # TUNE: slowest speed that still moves
+    servo_v_max: 0.12                     # m/s backing speed; the wheels stop on a dime, the
+                                          # limit is the camera (10 Hz, ~0.1-0.3 s latency)
+    servo_kv: 1.5                         # 1/s: slows down only in the last 8 cm
+    servo_v_min: 0.03                     # m/s floor near the stop point
     servo_w_max: 0.4                      # rad/s turning to center the block
     servo_turn_first: 0.35                # rad: turn in place (no backing) above this
     servo_dist_tol: 0.01                  # m, and servo_angle_tol (rad), to finish
