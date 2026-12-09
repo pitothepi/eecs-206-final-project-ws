@@ -188,6 +188,11 @@ class StateMachine(Node):
         self.servo_lost_fail_sec = float(p("servo_lost_fail_sec", 6.0).value)  # give up
         self.servo_lost_ok = float(p("servo_lost_ok_dist", 0.10).value)  # ...unless this close
         self.servo_settle = int(p("servo_settle_cycles", 5).value)
+        # Tracking stops this much short of d_standoff, while the view is clean (closer,
+        # the block slides to the image bottom and under the jaws); the planner then
+        # remembers the block (odom) and the base backs in the rest blind.
+        self.servo_view_margin = float(p("servo_view_margin", 0.10).value)
+        self._servo_estimate = None  # block (odom x, y) from the last tracking backup
         self.camera_frame = p("camera_frame", "wrist_camera_optical_frame").value
         self._servo = None
         arm_ns = p("arm_planner_ns", "/so101_arm_planner").value.rstrip("/")
@@ -221,6 +226,7 @@ class StateMachine(Node):
             "open": cli(p("open_gripper_srv", "/open_gripper").value),
             "close": cli(p("close_gripper_srv", "/close_gripper").value),
             "track_start": cli(f"{arm_ns}/track_start"),
+            "remember_target": cli(f"{arm_ns}/remember_target"),
         }
         bad = [v for v in self.remeasure_views + self.check_views if v not in self._srv]
         if bad:
@@ -689,18 +695,29 @@ class StateMachine(Node):
         t, q = tf.transform.translation, tf.transform.rotation
         return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
 
-    def _servo_backup(self, label="servo backup"):
+    def _servo_backup(self, label="servo backup", blind=False):
         """Step: back up to d_standoff while the camera watches the block (in odom,
         so SLAM jumps don't matter); the base keeps it on the center line and
-        the arm tilts (planner ~/track_s) to keep it vertically centered."""
+        the arm tilts (planner ~/track_s) to keep it vertically centered.
+        Tracking stops servo_view_margin short of d_standoff. blind: steer to the
+        tracked estimate without the camera, the rest of the way to d_standoff."""
         def start():
             now = time.monotonic()
+            if blind and self._servo_estimate is None:
+                self.get_logger().error(f"{label}: no tracked block estimate")
+                return False
             self._servo = {
                 "future": Future(), "label": label, "t0": now, "seen": None, "s": 0.0,
                 "stamp": None, "start_ns": self.get_clock().now().nanoseconds,
                 "filter": JumpFilter(), "settle": 0, "d_err": None, "log": 0.0,
-                "timer": self.create_timer(0.1, self._servo_tick)}
-            self.servo.stop_dist = self._standoff.d_standoff
+                "blind": blind, "timer": self.create_timer(0.1, self._servo_tick)}
+            if blind:
+                self._servo["filter"].update(self._servo_estimate)
+                self._servo["seen"] = now
+            else:
+                self._servo_estimate = None
+            self.servo.stop_dist = self._standoff.d_standoff + (
+                0.0 if blind else max(self.servo_view_margin, 0.0))
             self.get_logger().info(f"{label}: backing in to {self.servo.stop_dist:.2f} m, "
                                    "tracking the block")
             return self._servo["future"]
@@ -716,7 +733,11 @@ class StateMachine(Node):
             self._stop_servo(False)
             return
         fresh = False
+        if st["blind"]:
+            st["seen"] = now  # steering to the stored estimate, never "lost"
         try:  # block in odom at the image time (compensates the robot's motion)
+            if st["blind"]:
+                raise TransformException("blind")
             tf = self._tf_buffer.lookup_transform(self.odom_frame, self.block_frame, Time())
             stamp = Time.from_msg(tf.header.stamp).nanoseconds
             if stamp != st["stamp"] and stamp > st["start_ns"]:
@@ -755,7 +776,7 @@ class StateMachine(Node):
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = float(v), float(w)
         self._cmd_vel_pub.publish(cmd)
-        if fresh:  # tilt the camera toward the block's vertical image position
+        if fresh and not st["blind"]:  # tilt the camera toward the block's image position
             try:
                 c = self._tf_buffer.lookup_transform(self.camera_frame, self.block_frame,
                                                      Time()).transform.translation
@@ -772,6 +793,8 @@ class StateMachine(Node):
         st["timer"].cancel()
         self.destroy_timer(st["timer"])
         self._cmd_vel_pub.publish(Twist())
+        if success and not st["blind"]:
+            self._servo_estimate = st["filter"].value
         if not st["future"].done():
             st["future"].set_result(success)
 
@@ -1003,8 +1026,11 @@ class StateMachine(Node):
                 self._spin_to_face_block(),                          # 2. aim the arm side
                 self._call("open"),          # the jaw mask assumes an open gripper
                 self._call("track_start"),   # 3. camera on the block, path checked
-                self._servo_backup(),          # 4. back in, watching, to d_standoff
-            ], after=self._compute_arm_ik)
+                self._servo_backup(),          # 4. back in, watching, to d_standoff + margin
+            ] + ([
+                self._call("remember_target"),  # 5. fix from the clean view (odom)
+                self._servo_backup("final backup", blind=True),  # 6. the last bit, blind
+            ] if self.servo_view_margin > 0 else []), after=self._compute_arm_ik)
             return
         self._enter(S.NAV2_APPROACH, [
             self._call("tuck"),

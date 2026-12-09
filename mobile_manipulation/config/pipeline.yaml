@@ -69,13 +69,15 @@ state_machine:
     servo_v_min: 0.015                    # TUNE: slowest speed that still moves
     servo_w_max: 0.4                      # rad/s turning to center the block
     servo_turn_first: 0.35                # rad: turn in place (no backing) above this
-    servo_dist_tol: 0.02                  # m, and servo_angle_tol (rad), to finish
+    servo_dist_tol: 0.01                  # m, and servo_angle_tol (rad), to finish
     servo_angle_tol: 0.05
     servo_k_tilt: 1.0                     # camera tilt gain (s per rad per s)
     servo_lost_sec: 0.8                   # block unseen this long: base stops
     servo_lost_fail_sec: 6.0              # ...this long: give up, unless within
     servo_lost_ok_dist: 0.10              # this of d_standoff (then grasp anyway)
     servo_timeout_sec: 90.0
+    servo_view_margin: 0.10               # tracking stops this short of d_standoff (clean
+                                          # view, no jaw occlusion); then remember + blind
 
     # Experimental feedback check; calibrate empty vs holding on the real plushie.
     verify_grasp: true                     # false = original one-attempt behavior
