@@ -92,7 +92,7 @@
     <link name="wrist_camera_mount_link">
       <visual>
         <!-- STL is in mm; this places it in gripper_link at
-             xyz (-0.01483 0.02183 -0.03860) rpy (-pi/2 0 -pi/2). -->
+             xyz (-0.01483 0.02183 -0.03160) rpy (-pi/2 0 -pi/2). -->
         <origin xyz="-0.01483 -0.02217 -0.03260" rpy="${-pi/2} 0 ${-pi/2}"/>
         <geometry>
           <mesh filename="package://so101_description/meshes/so101_wrist_cam_mount.stl" scale="0.001 0.001 0.001"/>
@@ -104,7 +104,9 @@
       </collision>
     </link>
     <joint name="wrist_camera_mount_joint" type="fixed">
-      <origin xyz="0.0 0.044 -0.006" rpy="0 0 0"/>
+      <!-- z +7 mm (was -0.006): flange holes now on the fixed jaw's M3 holes
+           (x -4.9 / +3.2 mm, z -23.5 mm in gripper_link). -->
+      <origin xyz="0.0 0.044 0.001" rpy="0 0 0"/>
       <parent link="${parent}"/>
       <child link="wrist_camera_mount_link"/>
     </joint>

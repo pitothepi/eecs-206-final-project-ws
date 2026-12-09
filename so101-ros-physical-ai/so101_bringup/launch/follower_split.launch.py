@@ -169,7 +169,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "cam_wrist_xyz",
-                default_value="0.002669 0.068404 -0.004105",
+                default_value="0.002669 0.068404 0.002895",
                 description="Wrist camera position relative to gripper_link (fixed jaw) (x y z meters)",
             ),
             DeclareLaunchArgument(
