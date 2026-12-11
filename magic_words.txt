@@ -64,6 +64,7 @@ ros2 launch turtlebot3_bringup robot.launch.py
 distrobox enter ros-humble
 source /opt/ros/humble/setup.bash
 cd ~/repos/eecs206_ws && source install_humble/setup.bash
+export ROS_DOMAIN_ID=25
 ros2 launch mobile_manipulation robot_bringup.launch.py
 #    after pulling new code on the arm Pi (inside the distrobox):
 #    colcon --log-base log_humble build --build-base build_humble --install-base install_humble

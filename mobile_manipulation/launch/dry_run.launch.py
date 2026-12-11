@@ -62,7 +62,7 @@ def generate_launch_description():
         DeclareLaunchArgument("block_y", default_value="0.5"),
         DeclareLaunchArgument("drop_x", default_value="0.55"),
         DeclareLaunchArgument("drop_y", default_value="-0.55"),
-        DeclareLaunchArgument("mount_x", default_value="-0.12"),
+        DeclareLaunchArgument("mount_x", default_value="-0.1665"),
         DeclareLaunchArgument("mount_yaw", default_value="3.14159",
                               description="3.14159 = back-mounted arm (default), 0.0 = front"),
         robot,

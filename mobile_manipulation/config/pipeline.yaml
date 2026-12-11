@@ -15,7 +15,7 @@ state_machine:
 
     # Park this far from the block, facing it (on the robot->block line).   TUNE
     # = distance from base_footprint to where the arm grasps best on the floor.
-    d_standoff: 0.40                      # m, base_footprint to block; clears the arm trailer
+    d_standoff: 0.465                     # m, base_footprint to block; clears the arm trailer. 0.40 was tuned with mount_x -0.102 (vision ~6.5 cm short), = 0.465 real
     arm_on_back: true                     # arm is on the back: park facing away. false = front mount
 
     drop_at_start: true                   # drop off where the mission started (ignores drop_pose)

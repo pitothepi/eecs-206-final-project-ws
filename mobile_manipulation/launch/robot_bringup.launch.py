@@ -92,7 +92,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "cameras_config",
             default_value=os.path.join(pkg, "config", "wrist_camera_only.yaml")),
-        DeclareLaunchArgument("mount_x", default_value="-0.101882"),
+        DeclareLaunchArgument("mount_x", default_value="-0.1665"),
         DeclareLaunchArgument("mount_y", default_value="0.000500"),
         DeclareLaunchArgument("mount_z", default_value="0.011610"),
         DeclareLaunchArgument("mount_yaw", default_value="3.141593"),
