@@ -413,6 +413,15 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /state_machine/markers
       Value: true
+    - Class: rviz_default_plugins/InteractiveMarkers
+      Enable Transparency: true
+      Enabled: true
+      Interactive Markers Namespace: /state_machine_menu
+      Name: State Machine Menu
+      Show Axes: false
+      Show Descriptions: false
+      Show Visual Aids: false
+      Value: true
     - Class: rviz_default_plugins/Image
       Enabled: true
       Max Value: 1

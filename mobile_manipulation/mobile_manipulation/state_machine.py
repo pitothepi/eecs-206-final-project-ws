@@ -32,6 +32,12 @@ successful, and the state fails on a False result or a per-step timeout.
                    4. check: re-measure (scan pose), re-aim, back up the remainder
                    3. Nav2 BackUp (arm on back) / DriveOnHeading (front) straight
                       in until base_footprint is d_standoff from the block
+                   approach_mode direct: no staging drive and no tuck. Nav2 Spin
+                   to put the arm side toward the block (the far estimate is only
+                   trusted for its bearing), then one servo backup the whole way
+                   in, the camera starting level (servo_start_s) for a far block.
+                   Nav2 navigation is only used afterwards, to deliver / go home.
+                   The servo drives /cmd_vel directly: no costmap obstacle check.
   COMPUTE_ARM_IK   arm -> scan pose, so101_arm_planner ~/compute_ik
   EXECUTE_GRASP    /open_gripper, pre-grasp, grasp, /close_gripper, lift, check, carry
   NAV2_DELIVER     NavigateToPose to drop_pose (or the start pose if drop_at_start),
@@ -69,6 +75,7 @@ from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Twist
 from builtin_interfaces.msg import Duration
 from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose, Spin
+from rcl_interfaces.msg import SetParametersResult
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -83,7 +90,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 from mobile_manipulation.geometry import (facing_yaw, quat_to_yaw, robust_center, search_plan,
                                           turn_command, wrap_angle, yaw_to_quat)
 from mobile_manipulation.servo_backup import (JumpFilter, ServoParams, bearing_error,
-                                              pan_step, servo_command, tilt_step)
+                                              pan_step, ramp_toward, servo_command,
+                                              tilt_step)
 from mobile_manipulation.standoff_calculator import StandoffCalculator
 from mobile_manipulation.grip_monitor import GripMonitor
 from mobile_manipulation.handoff import HandoffMonitor
@@ -195,10 +203,16 @@ class StateMachine(Node):
         self.min_final_approach = float(p("min_final_approach", 0.02).value)
         # Final approach: "servo" = one closed-loop backup with the camera on the block
         # (base keeps it on the center line, arm tilts to keep it in view) until
-        # d_standoff; "staged" = the old re-measure / BackUp / check / BackUp sequence.
+        # d_standoff; "staged" = the old re-measure / BackUp / check / BackUp sequence;
+        # "direct" = no Nav2 staging drive: face the block from where the search found
+        # it and servo the whole way in (the long-range estimate only sets the heading).
         self.approach_mode = p("approach_mode", "servo").value
-        if self.approach_mode not in ("servo", "staged"):
-            raise ValueError(f"approach_mode must be servo or staged, not {self.approach_mode!r}")
+        if self.approach_mode not in ("servo", "staged", "direct"):
+            raise ValueError("approach_mode must be servo, staged or direct, "
+                             f"not {self.approach_mode!r}")
+        # direct: the camera starts at this point of the tilt path (-1 = the level search
+        # view, for a far block) and moves there before the block is first seen.
+        self.servo_start_s = float(p("servo_start_s", -1.0).value)
         sp = ServoParams()
         self.servo = ServoParams(**{k: float(p(f"servo_{k}", getattr(sp, k)).value)
                                     for k in sp.__dataclass_fields__})
@@ -306,6 +320,7 @@ class StateMachine(Node):
         self._publish("IDLE")
         self.create_timer(0.1, self._tick)
         self.create_timer(0.05, self._turn_loop)  # 20 Hz, like the lab 8 controller
+        self.add_on_set_parameters_callback(self._on_set_params)
         self.get_logger().info(f"state_machine ready (mode {self.mode}): ~/start, ~/cancel, ~/state")
 
     # --------------------------------------------------------------- plumbing
@@ -549,6 +564,10 @@ class StateMachine(Node):
             label, self._spin_ac, make_goal, self.nav_timeout)
 
         def start(tries_left=self.face_retries):
+            if self._use_nav and not self._spin_ac.server_is_ready():
+                # Don't let "already within face_tolerance" hide a missing Nav2.
+                self.get_logger().error(f"{label}: Nav2 Spin server not available")
+                return False
             res = spin_start()
             if res is True:
                 return True
@@ -736,12 +755,14 @@ class StateMachine(Node):
         t, q = tf.transform.translation, tf.transform.rotation
         return t.x, t.y, quat_to_yaw(q.x, q.y, q.z, q.w)
 
-    def _servo_backup(self, label="servo backup", blind=False):
+    def _servo_backup(self, label="servo backup", blind=False, start_s=None):
         """Step: back up to d_standoff while the camera watches the block (in odom,
         so SLAM jumps don't matter); the base keeps it on the center line and
         the arm tilts (planner ~/track_s) to keep it vertically centered.
         Tracking stops servo_view_margin short of d_standoff. blind: steer to the
-        tracked estimate without the camera, the rest of the way to d_standoff."""
+        tracked estimate without the camera, the rest of the way to d_standoff.
+        start_s: until the block is first seen, tilt the camera from the approach
+        view (s = 0, where ~/track_start leaves it) toward this s."""
         def start():
             now = time.monotonic()
             if blind and self._servo_estimate is None:
@@ -751,7 +772,8 @@ class StateMachine(Node):
                 "future": Future(), "label": label, "t0": now, "seen": None, "s": 0.0, "pan": 0.0,
                 "stamp": None, "start_ns": self.get_clock().now().nanoseconds,
                 "filter": JumpFilter(), "settle": 0, "d_err": None, "log": 0.0,
-                "blind": blind, "timer": self.create_timer(0.1, self._servo_tick)}
+                "blind": blind, "s_start": start_s,
+                "timer": self.create_timer(0.1, self._servo_tick)}
             if blind:
                 self._servo["filter"].update(self._servo_estimate)
                 self._servo["seen"] = now
@@ -792,8 +814,15 @@ class StateMachine(Node):
         since = now - (st["seen"] if st["seen"] is not None else st["t0"])
         if pose is None or st["filter"].value is None or since > self.servo_lost_sec:
             self._cmd_vel_pub.publish(Twist())  # hold still until it's seen again
+            ramped = False
+            if st["seen"] is None and st["s_start"] is not None:  # never seen yet
+                s = ramp_toward(st["s"], st["s_start"], self.servo.tilt_rate_max * 0.1)
+                ramped, st["s"] = s != st["s"], s
             if not st["blind"] and since > self.servo_lost_sec:
-                self._servo_sweep(st)
+                self._servo_sweep(st)  # publishes s too
+            elif ramped:
+                self._track_pan_pub.publish(Float64(data=float(st["pan"])))
+                self._track_pub.publish(Float64(data=float(st["s"])))
             span = self.servo.pan_max - self.servo.pan_min
             fail_after = max(self.servo_lost_fail_sec, self.servo_lost_sec + 0.5 +
                              2.0 * span / max(self.servo_search_rate, 1e-3))
@@ -1081,6 +1110,21 @@ class StateMachine(Node):
 
     def _compute_standoff(self):
         self._enter(S.COMPUTE_STANDOFF)
+        if self.approach_mode == "direct" and self._use_arm and self._use_nav:
+            # No staging drive: the far search estimate is only trusted for the
+            # heading. Face the block from here and servo the whole way in.
+            # (The goal is only the RViz marker.)
+            self._standoff_goal = self._standoff.compute(self._block_map[:2])
+            self._enter(S.NAV2_APPROACH, [
+                self._spin_to_face_block(),  # 1. aim the arm side (bearing only)
+                self._call("open"),          # the jaw mask assumes an open gripper
+                self._call("track_start"),   # 2. tracking path checked, camera at s = 0
+                self._servo_backup(start_s=self.servo_start_s),  # 3. tilt up, find, back in
+                self._call("remember_target"),  # 4. fix from the last view (odom)
+            ] + ([
+                self._servo_backup("final backup", blind=True),  # 5. optional: the rest blind
+            ] if self.servo_view_margin > 0 else []), after=self._compute_arm_ik)
+            return
         # Staging pose: staging_distance out, FACING the block, so Nav2 never has to
         # manoeuvre or reverse near it. Spin + straight approach do the rest.
         goal = self._standoff.compute(self._block_map[:2],
@@ -1300,6 +1344,32 @@ class StateMachine(Node):
         self._publish("IDLE (done)")
 
     # --------------------------------------------------------------- services
+    def _missing_nav2(self):
+        """Nav2 actions this run needs whose servers aren't up (none in arm_only)."""
+        if not self._use_nav:
+            return []
+        clients = [self._nav_ac, self._spin_ac]
+        if self.approach_mode == "staged":
+            clients.append(self._backup_ac if self._standoff.arm_on_back else self._drive_ac)
+        return [c._action_name for c in clients if not c.server_is_ready()]
+
+    def _on_set_params(self, params):
+        """approach_mode can be changed between runs (ros2 param set, RViz menu)."""
+        for prm in params:
+            if prm.name != "approach_mode":
+                continue
+            if prm.value not in ("servo", "staged", "direct"):
+                return SetParametersResult(
+                    successful=False, reason="approach_mode must be servo, staged or direct")
+            if self.state not in (S.IDLE, S.FAILED):
+                return SetParametersResult(
+                    successful=False, reason=f"not while running ({self.state.name})")
+        for prm in params:
+            if prm.name == "approach_mode" and prm.value != self.approach_mode:
+                self.approach_mode = prm.value
+                self.get_logger().info(f"approach_mode -> {self.approach_mode}")
+        return SetParametersResult(successful=True)
+
     def _srv_start(self, _req, res):
         if self._blocked_arm_future is not None:
             if not self._blocked_arm_future.done():
@@ -1308,6 +1378,14 @@ class StateMachine(Node):
             self._blocked_arm_future = None
         if self.state not in (S.IDLE, S.FAILED):
             res.success, res.message = False, f"already running ({self.state.name})"
+            return res
+        missing = self._missing_nav2()
+        if missing:
+            res.success = False
+            res.message = (f"Nav2 not ready ({', '.join(missing)} missing): check that Nav2 "
+                           "came up (a leftover launch with the same node names stops it)")
+            self.get_logger().error(f"not starting: {res.message}")
+            self._publish("IDLE (Nav2 not ready)")
             return res
         self._start()
         res.success = self.state != S.IDLE

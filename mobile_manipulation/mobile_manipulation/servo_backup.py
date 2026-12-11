@@ -79,6 +79,13 @@ def pan_step(pan: float, horiz_angle: float, dt: float, p: ServoParams) -> float
     return max(p.pan_min, min(p.pan_max, pan + rate * dt))
 
 
+def ramp_toward(value: float, target: float, step: float) -> float:
+    """Move value at most step toward target (lands exactly on it)."""
+    if abs(target - value) <= step:
+        return float(target)
+    return value + math.copysign(step, target - value)
+
+
 class JumpFilter:
     """Smooths block positions; ignores a sample that jumps more than max_jump
     from the estimate unless reset_after such samples come in a row (the block
