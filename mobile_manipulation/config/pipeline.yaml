@@ -23,7 +23,7 @@ state_machine:
     # The drop-off only presents the object, so stop as soon as the robot is
     # this close (heading ignored) instead of Nav2's tight global tolerance.
     # 0 = use Nav2's own tolerances.
-    deliver_xy_tolerance: 0.35
+    deliver_xy_tolerance: 0.0             # was 0.35 (heading ignored); trying Nav2's own
     # At the drop-off: handoff = hold the plush straight up (present_joints) until a
     # person takes it, then open and tuck. place = set it on the floor (old behavior).
     deliver_mode: handoff
@@ -72,7 +72,12 @@ state_machine:
     # base turns to keep it on the center line and backs in to d_standoff, the arm
     # tilts along search(-1) / approach(0) / scan(1) poses to keep it in view.
     # staged: the old re-measure / BackUp / check / BackUp sequence (steps above).
-    approach_mode: servo
+    # direct: skip the staging drive; Spin to face the block from where the search
+    # found it, then servo the whole way in (no Nav2 until delivery). The servo uses
+    # /cmd_vel directly, so nothing stops it for obstacles on the way.
+    approach_mode: servo                  # servo | staged | direct (launch: approach_mode:=)
+    servo_start_s: -1.0                   # direct: camera tilt before the first sighting
+                                          # (-1 level search view, 0 approach view)
     servo_v_max: 0.12                     # m/s backing speed; the wheels stop on a dime, the
                                           # limit is the camera (10 Hz, ~0.1-0.3 s latency)
     servo_kv: 1.5                         # 1/s: slows down only in the last 8 cm

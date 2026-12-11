@@ -209,6 +209,8 @@ def _setup(context):
         fsm_over["drop_at_start"] = False  # an explicit drop_pose wins
     if lc("d_standoff"):
         fsm_over["d_standoff"] = float(lc("d_standoff"))
+    if lc("approach_mode"):
+        fsm_over["approach_mode"] = lc("approach_mode")
     if lc("arm_on_back"):
         fsm_over["arm_on_back"] = on("arm_on_back")
     actions.append(Node(
@@ -219,6 +221,10 @@ def _setup(context):
         actions.append(Node(
             package="rviz2", executable="rviz2", name="pipeline_rviz",
             arguments=["-d", os.path.join(pkg, "rviz", "mission.rviz")], parameters=[sim]))
+        # Right-click menu in RViz: start / cancel / release, approach mode.
+        actions.append(Node(
+            package="mobile_manipulation", executable="state_machine_menu",
+            name="state_machine_menu", parameters=[sim]))
     return actions
 
 
@@ -238,6 +244,8 @@ def generate_launch_description():
         ("fake_block_xy", "", "[x, y] in map: publish a fake block (testing)"),
         ("drop_pose", "", "[x, y, yaw] in map (empty: start pose, or pipeline.yaml if drop_at_start false)"),
         ("d_standoff", "", "m (empty = pipeline.yaml)"),
+        ("approach_mode", "", "servo | staged | direct (no staging drive: servo from "
+                              "where the search found it). Empty = pipeline.yaml"),
         ("arm_on_back", "", "true for a back-mounted arm (empty = pipeline.yaml)"),
         ("initial_pose", "", "[x, y, yaw]: AMCL starts here (taped start spot / Gazebo)"),
         ("nav2_params", "", "base Nav2 params (default: TB3 burger.yaml)"),

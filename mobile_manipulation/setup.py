@@ -30,6 +30,7 @@ setup(
             "standoff_calculator = mobile_manipulation.standoff_calculator:main",
             "so101_arm_planner = mobile_manipulation.so101_arm_planner:main",
             "state_machine = mobile_manipulation.state_machine:main",
+            "state_machine_menu = mobile_manipulation.state_machine_menu:main",
             "scan_resampler = mobile_manipulation.scan_resampler:main",
         ],
     },

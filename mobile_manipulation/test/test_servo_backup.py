@@ -4,9 +4,19 @@ import math
 import pytest
 
 from mobile_manipulation.servo_backup import (JumpFilter, ServoParams, bearing_error,
-                                              pan_step, servo_command, tilt_step)
+                                              pan_step, ramp_toward, servo_command,
+                                              tilt_step)
 
 P = ServoParams()
+
+
+def test_ramp_toward_steps_then_lands_on_target():
+    s = 0.0
+    for _ in range(13):  # 13 x 0.08 > 1: the last step lands exactly on -1
+        s = ramp_toward(s, -1.0, 0.08)
+    assert s == -1.0
+    assert ramp_toward(0.0, -1.0, 0.08) == pytest.approx(-0.08)
+    assert ramp_toward(0.5, 0.55, 0.08) == 0.55
 
 
 def test_bearing_error_zero_when_block_straight_behind():
