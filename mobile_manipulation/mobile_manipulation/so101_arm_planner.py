@@ -142,7 +142,7 @@ class So101ArmPlanner(Node):
         # Close-up view before grasping: camera looks down at the floor past the gripper.
         self.scan_joints = list(p("scan_joints", [0.0, -1.0, 0.6, 1.2, 0.0]).value)
         # Search view: camera level and higher, looking straight back (see pipeline.yaml).
-        self.search_joints = list(p("search_joints", [-0.43, -0.97, 0.45, 0.50, 0.0]).value)
+        self.search_joints = list(p("search_joints", [-0.43, -0.24, -1.29, 1.51, 0.0]).value)
         # Re-measure from staging: camera 35 deg down, floor ~0.4-1.4 m behind the robot.
         self.approach_joints = list(p("approach_joints", [-0.54, -0.5, 0.1, 1.06, 0.0]).value)
         # Search: look left/right by panning the search pose (shoulder_pan = joint 0).

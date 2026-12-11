@@ -166,12 +166,16 @@ so101_arm_planner:
 
     scan_joints: [0.0, -1.0, 0.6, 1.2, 0.0]     # close-up before grasping: camera looks
                                                 # down past the gripper (~0.23 m up, 46 deg down)
-    # Search pose (initial look, scan_left / scan_right, after each base turn): camera
-    # level, ~0.30 m above the floor, looking straight back; arm stays inside the
-    # footprint. Pan -0.43 cancels the wrist camera's sideways mount angle (pan 0
-    # looks ~25 deg off-axis). Level means the floor closer than ~0.7 m is below the
-    # image; the close-up scan_joints view covers that range before grasping.
-    search_joints: [-0.43, -0.97, 0.45, 0.50, 0.0]
+    # Search pose (initial look, scan_left / scan_right, after each base turn; also the
+    # servo's s = -1 end): camera level, looking straight back, as high as the arm holds
+    # a level camera: upper arm and forearm vertical, wrist bent ~86 deg; camera ~0.397 m
+    # above the floor (FK on the live URDF, Dec 10). Higher = better floor-plane range
+    # (error ~ (d^2 + h^2) / h). Gripper tip at x -0.379 in base_footprint (Nav2
+    # footprint back edge -0.365). Old pose [-0.43, -0.97, 0.45, 0.50, 0.0]: camera
+    # 0.304 m, tip -0.41. Pan -0.43 cancels the wrist camera's sideways mount angle
+    # (pan 0 looks ~25 deg off-axis). Level means the floor closer than ~1.2 m from
+    # base_footprint is below the image; turning / the closer servo views cover that.
+    search_joints: [-0.43, -0.24, -1.29, 1.51, 0.0]
     search_pan_offset: 0.6                # rad: scan_left / scan_right pan the search pose
     # Re-measure from the staging pose before backing in: camera ~35 deg down,
     # ~0.27 m up, floor ~0.4-1.4 m behind the robot (then scan_joints if not seen).
